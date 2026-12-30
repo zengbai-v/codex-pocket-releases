@@ -1,0 +1,50 @@
+.portal{overflow:auto;background:var(--sidebar);padding:clamp(24px,10vh,96px) 20px 32px}
+.stack{overflow-wrap:anywhere;line-height:1.5}
+.stack:not([hidden]):not(dialog),dialog.stack[open],.stack form,.stack label{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.stack label{gap:6px;font-size:14px;font-weight:550}
+.stack h1,.stack h2,.stack p{margin:0}
+.stack h1{font-size:24px;letter-spacing:-.5px}
+.stack h2{font-size:18px}
+.stack p,#chat-node{color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums}
+.stack p:empty{display:none}
+.stack input,.stack select{width:100%;min-width:0;min-height:46px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font:inherit;font-size:16px;padding:8px 12px;border-radius:10px}
+.stack button,.stack summary{padding:8px 12px;min-height:44px;font-weight:550}
+.stack button:not(.new-chat){background:transparent;color:var(--accent)}
+.stack button:not(.new-chat):hover,#devices:hover{background:var(--line)}
+.stack button:active,#devices:active{opacity:.72}
+.quick-actions button{padding-inline:4px;white-space:nowrap}
+#job-list summary{display:flex;align-items:baseline;gap:12px;justify-content:space-between}
+#job-list summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#job-list summary strong{color:var(--accent);font-size:13px;white-space:nowrap}
+#job-list details{padding:8px 0}
+#job-list a{color:var(--accent);display:block;padding:12px 0}
+.recovery-actions button{flex:1;white-space:nowrap}
+.stack summary{cursor:pointer;padding-inline:0}
+.stack details,.control h2{border-top:1px solid var(--line);padding-top:8px}
+.stack details form{margin-top:12px}
+.stack p[role=alert]{color:var(--danger,#bc4034)}
+.sign,.control{margin:auto;max-width:384px}
+.control{max-width:720px}
+.bar,#devices{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#devices{flex-wrap:wrap;background:var(--surface);color:var(--ink);border:1px solid var(--line);padding:12px;text-align:left;flex:none}
+#summary{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+#catalog{overflow-y:auto;overscroll-behavior-x:none}
+#catalog #list{min-height:120px}
+#catalog .brand{padding-bottom:0}
+#node-name,#chat-node{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#chat-node{font-size:12px}
+#metrics p{padding-block:6px}
+#metrics,#sessions,#nodes{overflow-wrap:anywhere}
+@media(max-width:540px){.portal{padding-top:48px}.stack button{font-size:14px}}
+
+#preview-body img{display:block;max-width:100%;max-height:62dvh;margin:auto}
+#preview-body pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.attachment button,.list-feedback button{font-size:14px;color:var(--accent);min-height:44px;min-width:44px}
+.list-feedback{line-height:1.65}
+.list-feedback button{display:block;margin:8px auto;background:transparent}
+.quick-actions button{min-height:44px}
+#job-list summary[data-state=failed] strong{color:var(--danger,#c24132)}
+#job-list summary:is([data-state=waiting_quota],[data-state=waiting_approval]) strong{color:light-dark(#98570c,#fbc17c)}
+#job-list p+p{margin-top:4px}
+#nodes p{padding-block:4px}
+@media(max-width:360px){.quick-actions button{font-size:12px;gap:3px}.quick-actions svg{display:none}}

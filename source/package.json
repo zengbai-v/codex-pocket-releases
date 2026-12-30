@@ -1,0 +1,15 @@
+{
+  "name": "codex-pocket",
+  "version": "3.5.0",
+  "main": "server.cjs",
+  "scripts": {
+    "test": "node --test test.cjs config-test.cjs test31.cjs test32.cjs test33.cjs test34.cjs test-p0.cjs test-p1.cjs test-p2.cjs test-hud-normalize.cjs test-hud-publisher.cjs test-hud-server.cjs"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "dependencies": {
+    "@node-rs/argon2": "2.2.2",
+    "web-push": "3.6.7"
+  },
+  "private": true
+}

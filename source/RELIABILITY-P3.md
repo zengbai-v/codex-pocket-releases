@@ -1,0 +1,9 @@
+# P3 device-list storage resilience
+
+Reproduced RC3 actual Edge failure: `localStorage` device list contained valid JSON `null`. Direct `.filter` threw, the workstation panel remained disabled, and the catalog was overwritten by a generic failure despite successful authentication.
+
+P3 validates device records independently. Only exact HTTPS origins (no paths, credentials, same-origin or malformed URL), syntactically valid other-node IDs and supported platform are displayed. Valid legacy records with missing/invalid timestamps show unknown verification time; missing/bad display aliases fall back to the origin. Exact duplicate entries collapse; conflicting node/origin/platform associations are discarded rather than arbitrarily choosing one. Invalid entries produce a clear status. The raw saved value is never overwritten at load; only a user's explicit add/remove changes it. Switching still requires a click and an exact node ID/platform match on the target; pairing still requires the existing popup source, origin, nonce, platform, confirmation and authentication checks. No auto-pair or auto-switch.
+
+If browser storage reads/writes fail (including a write that silently does nothing), the device panel and manually verified pairing remain available in memory for the current page only, with an explicit storage warning, not a false persistence claim. A threshold setting is validated and can remain page-local. Other safety features such as sending still fail closed independently if their storage journal cannot operate.
+
+Verified in actual Edge with isolated synthetic A/B stations: JSON null, malformed syntax, partial/legacy records, self/invalid URLs, duplicate/conflicting ID, untouched raw value on load, actual verified popup pairing, exact target switch and wrong-identity block, storage denial and silent write failure; no real device or account accessed.

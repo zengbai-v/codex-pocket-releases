@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/station.css">
+<title>登录 · Codex Pocket</title><script defer src="/recovery.js"></script><script defer src="/login.js"></script></head>
+<body class="portal"><section class="stack sign">
+<span class="eyebrow">CODEX POCKET</span><h1 id="heading">登录工作站</h1>
+<p id="domain"></p>
+<form id="sign" method="post">
+<label id="code" hidden>一次性引导码<input type="password" name="code" autocomplete="off"></label>
+<label id="username">用户名<input name="user" autocomplete="username" autocapitalize="none" required></label>
+<label><span id="password">密码</span><input type="password" name="password" autocomplete="current-password" required maxlength="512"></label>
+<label hidden id="confirm">确认密码<input type="password" name="repeat" autocomplete="new-password"></label>
+<p role="alert" id="error"></p><button class="new-chat">登录</button></form>
+<div class="bar"><button id="register">首次设置</button><button id="recover">使用恢复码</button><button hidden id="login">返回登录</button></div>
+</section></body></html>

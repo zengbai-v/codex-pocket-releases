@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f6f3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#171e1b" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Codex Pocket">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="icon" href="/icon-192.png">
+  <title>Codex Pocket</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="manifest" href="/app.webmanifest">
+  <link rel="stylesheet" href="/station.css">
+  <script defer src="/submission-journal.js"></script><script defer src="/app.js"></script><script defer src="/recovery.js"></script><script defer src="/station.js"></script><script defer src="/jobs.js"></script>
+</head>
+<body>
+  <main inert>
+    <aside id="catalog">
+      <header class="brand">
+        <img src="/icon-192.png" alt="" width="48" height="48">
+        <div class="brand-copy"><span class="eyebrow">WORKSTATION</span><h1>Codex Pocket</h1><p id="node-name">正在确认设备</p></div>
+      </header>
+      <button id="devices" disabled><strong>设备与监控</strong><span id="summary">正在采样</span></button>
+      <button id="new-chat" class="new-chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>新建任务</span></button>
+      <label class="search-box">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4 4"/></svg>
+        <input id="search" type="search" placeholder="搜索当前节点会话" aria-label="搜索会话">
+      </label>
+      <div class="quick-actions"><button id="show-jobs">任务中心</button><button id="open-exports" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 11v5m-2-2 2 2 2-2"/></svg>成果文件</button><button id="notify-toggle" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12h4"/></svg><span id="notify-label">开启通知</span></button></div><div id="notify-status" role="status"></div>
+      <div id="install-tip" hidden>iPhone：Safari → 分享 → 添加到主屏幕</div>
+      <div class="list-label"><span>最近会话</span><span class="local-label" id="scope">当前节点</span></div>
+      <div id="list" aria-live="polite"><div class="list-feedback">正在载入会话…</div></div>
+      <button id="more" class="more-button" hidden>加载更多<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+      <footer class="sidebar-footer"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg><span>Pocket · 私有工作空间</span></footer>
+    </aside>
+    <section id="chat" hidden>
+      <header class="chat-head">
+        <button id="back" class="icon-button" aria-label="返回会话列表"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6 8 12l6 6"/></svg></button>
+        <div class="chat-title"><span id="chat-node"></span><h2 id="title">会话</h2><p id="status" data-tone="neutral" role="status"></p></div>
+        <button id="chat-exports" class="icon-button" aria-label="成果文件" title="成果文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 11v5m-2-2 2 2 2-2"/></svg></button>
+        <button id="refresh" class="icon-button" aria-label="刷新" title="刷新"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button>
+      </header>
+      <div id="messages" aria-live="polite">
+        <button id="older" class="more-button" hidden>加载更早的消息</button>
+        <div id="history"></div>
+        <div id="chat-welcome" hidden><img src="/icon-192.png" width="58" height="58" alt=""><h3>准备好开始了</h3><p>发送消息或添加文件，继续你的工作。</p></div>
+      </div>
+      <div class="composer-shell">
+        <div class="composer">
+          <div id="attachments" aria-live="polite"></div>
+          <form id="compose">
+            <input id="file-input" type="file" multiple hidden>
+            <label class="sr" for="prompt">继续对话</label>
+            <textarea id="prompt" placeholder="发消息给 Codex…" rows="2" maxlength="20000"></textarea>
+            <div class="composer-actions">
+              <button id="attach" class="icon-button" type="button" aria-label="添加文件" title="添加文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 12 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l8-8"/></svg></button>
+              <span class="compose-hint">节点 Codex</span>
+              <button id="send" type="submit" aria-label="发送"><span>发送</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
+            </div>
+          </form>
+        </div>
+        <div id="receipt" role="status"></div>
+      </div>
+    </section>
+    <div id="empty">
+      <div class="empty-card"><img src="/icon-192.png" width="76" height="76" alt=""><span class="eyebrow">LOCAL FIRST</span><h2>工作，不止在电脑前。</h2><p>从左侧打开已有会话，或开始一段新的对话。</p></div>
+    </div>
+  </main>
+<dialog id="exports-dialog" class="pocket-dialog">
+  <div class="dialog-head"><div><h2>成果文件</h2><p>下载已放入专用目录的文件</p></div><button id="close-exports" class="icon-button" aria-label="关闭">×</button></div>
+  <div class="export-guide"><p>让 Codex 把需要下载的成果保存或复制到这里：</p><code id="export-path"></code><button id="copy-export-path" class="more-button">复制导出目录</button></div>
+  <div id="export-list" class="export-list"></div>
+  <div id="export-status" role="status"></div>
+</dialog>
+<dialog id="preview" class="pocket-dialog stack"><form method="dialog"><button>关闭预览</button></form><div id="preview-body"></div></dialog>
+<dialog id="jobs" class="pocket-dialog stack" aria-labelledby="jobs-title">
+<div class="bar"><h2 id="jobs-title">任务中心</h2><button id="close-jobs">关闭</button></div>
+<label>当前节点 · 最近 100 项<select id="job-filter"><option value="">全部状态</option></select></label>
+<p id="quota" role="status"></p><p id="jobs-notice" role="status"></p><div id="job-list"></div></dialog>
+<dialog id="panel" class="pocket-dialog stack">
+<div class="bar"><h2>工作站</h2><button id="close-panel">关闭</button></div>
+<strong id="device"></strong><p id="alert" role="status"></p><p id="sample" role="status"></p>
+<div id="metrics"></div><p id="update"></p>
+<details><summary>资源提醒</summary><label>使用率阈值（%，仅本页）<input type="number" min="1" max="100" id="threshold" placeholder="未启用"></label></details>
+<details><summary>其他设备</summary><div id="nodes"></div>
+<form id="pair"><label>设备名称<input name="alias" maxlength="48" required></label>
+<label>平台<select name="platform"><option value="linux">Linux</option><option value="win32">Windows</option></select></label>
+<label>受保护地址<input name="url" type="url" placeholder="https://node.example.org" required></label>
+<button>验证并添加</button><p role="status" id="pair-status"></p></form></details>
+<details><summary>账户与登录设备</summary><div id="sessions"></div>
+<form id="change"><label>当前密码<input name="old" type="password" autocomplete="current-password" required></label>
+<label>新密码<input name="password" type="password" minlength="8" placeholder="至少 8 个字符" autocomplete="new-password" required></label><button>改密并撤销旧登录</button></form></details>
+<p id="notice" role="status"></p><button id="logout">退出登录</button></dialog>
+</body>
+</html>

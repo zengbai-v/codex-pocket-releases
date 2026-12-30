@@ -1,0 +1,9 @@
+# P2 snapshot ordering and disconnect recovery
+
+Reproduced on RC2 before fix in actual Edge: initial chat snapshot, delayed manual HTTP poll, newer SSE snapshot, old HTTP reply after stream disconnect. The UI replaced the newer message with the old poll result and falsely returned to ready. Also guarded reopening the same thread after switching away, not just comparing the active thread ID.
+
+- Same-thread latest snapshot captures share one in-flight server read, keeping retrieval order consistent across HTTP/SSE. Each capture carries a process epoch and monotonic sequence. SSE deduplication ignores the version stamp, so unchanged content doesn't cause additional network events.
+- Browser validates exact thread ID, accepts only current view generation and monotonic sequence, retires replaced server epochs, and discards pending HTTP replies initiated before the disconnect. Reconnect may establish a new process epoch. A stale reply cannot overwrite the new chat or falsely mark it ready. The first valid snapshot restores the pagination cursor; duplicate historical items cannot override current content.
+- HTTP snapshot delivery rechecks the authenticated session after the asynchronous capture, preventing an in-flight result from being returned after local session logout/revocation. Existing SSE rechecks remain unchanged. No action on user data, no command replay, no new UI feature.
+
+Synthetic regression: 35 combined Node tests, actual Edge P2 baseline failure then repaired (late old poll, disconnect, A-B-A switch, new epoch, stale SSE, foreign thread payload), previously verified P0/P1 browser regression and existing authorization/SSE-termination tests. Real native/session/network infrastructure was not accessed; protocol freshness is within this Pocket process, not proof that upstream native history itself never returns stale data.
