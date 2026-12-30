@@ -10,7 +10,7 @@ using System.Windows.Forms;
 namespace PocketHud
 {
     /// <summary>Original Pocket identity: the folded P, three optical variants.</summary>
-    public static class PocketIcons
+    public static partial class PocketIcons
     {
         enum Kind { Tray, Caption, Taskbar }
 
@@ -200,88 +200,5 @@ namespace PocketHud
             }
         }
 
-        // Native Windows ICO container; PNG frames make every resolution retain true alpha.
-        static void WriteIco(string filename, Kind kind)
-        {
-            int[] sizes = {16,20,24,32,40,48,64,128,256};
-            List<byte[]> frames = new List<byte[]>();
-            foreach (int size in sizes)
-            {
-                using (Bitmap b = Render(kind,size))
-                using (MemoryStream png = new MemoryStream())
-                {
-                    b.Save(png,ImageFormat.Png);
-                    frames.Add(png.ToArray());
-                }
-            }
-            using (BinaryWriter writer = new BinaryWriter(File.Create(filename)))
-            {
-                writer.Write((ushort)0);
-                writer.Write((ushort)1);
-                writer.Write((ushort)sizes.Length);
-                int offset = 6 + 16*sizes.Length;
-                for (int i=0;i<sizes.Length;i++)
-                {
-                    byte dimension = (byte)(sizes[i]==256 ? 0 : sizes[i]);
-                    writer.Write(dimension); writer.Write(dimension);
-                    writer.Write((byte)0); writer.Write((byte)0);
-                    writer.Write((ushort)1); writer.Write((ushort)32);
-                    writer.Write(frames[i].Length); writer.Write(offset);
-                    offset += frames[i].Length;
-                }
-                foreach (byte[] frame in frames) writer.Write(frame);
-            }
-        }
-
-        // Build-only export for shortcuts, installer assets, and non-GUI review.
-        public static void Export(string directory)
-        {
-            Directory.CreateDirectory(directory);
-            WriteIco(Path.Combine(directory,"status-tray.ico"),Kind.Tray);
-            WriteIco(Path.Combine(directory,"status-caption.ico"),Kind.Caption);
-            WriteIco(Path.Combine(directory,"status-taskbar.ico"),Kind.Taskbar);
-            Preview(Path.Combine(directory,"icon-preview.png"));
-        }
-
-        static void Preview(string filename)
-        {
-            // Optical check, both Windows backgrounds, small true-size marks.
-            using (Bitmap board = new Bitmap(720,346,PixelFormat.Format32bppArgb))
-            using (Graphics g = Graphics.FromImage(board))
-            using (Font title = new Font("Segoe UI",12,FontStyle.Bold))
-            using (Font text = new Font("Segoe UI",10,FontStyle.Regular))
-            using (SolidBrush ink = new SolidBrush(Color.FromArgb(225,239,237)))
-            using (SolidBrush quiet = new SolidBrush(Color.FromArgb(135,157,163)))
-            {
-                g.Clear(Color.FromArgb(14,18,20));
-                Quality(g);
-                string[] captions = {"TRAY  /  16px","WINDOW  /  20px","TASKBAR  /  48px"};
-                Kind[] kinds = {Kind.Tray,Kind.Caption,Kind.Taskbar};
-                int[] sizes = {16,20,48};
-                for (int i=0;i<3;i++)
-                {
-                    int x=20+i*235;
-                    g.DrawString(captions[i],title,ink,x,12);
-                    using (GraphicsPath dark = Rounded(new RectangleF(x,44,210,113),12))
-                    using (SolidBrush b = new SolidBrush(Color.FromArgb(34,38,43)))
-                        g.FillPath(b,dark);
-                    using (GraphicsPath light = Rounded(new RectangleF(x,168,210,113),12))
-                    using (SolidBrush b = new SolidBrush(Color.FromArgb(244,248,249)))
-                        g.FillPath(b,light);
-                    using (Bitmap large = Render(kinds[i],84))
-                    {
-                        g.DrawImageUnscaled(large,x+20,59);
-                        g.DrawImageUnscaled(large,x+20,183);
-                    }
-                    using (Bitmap native = Render(kinds[i],sizes[i]))
-                    {
-                        g.DrawImageUnscaled(native,x+151-sizes[i]/2,100-sizes[i]/2);
-                        g.DrawImageUnscaled(native,x+151-sizes[i]/2,224-sizes[i]/2);
-                    }
-                    g.DrawString("84px / native",text,quiet,x+20,301);
-                }
-                board.Save(filename,ImageFormat.Png);
-            }
-        }
     }
 }

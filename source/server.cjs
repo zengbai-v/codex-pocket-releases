@@ -60,7 +60,7 @@ function messageInput(d,root){
  for(const f of files){const ext=path.extname(f).toLowerCase();if(!['.png','.jpg','.jpeg','.webp'].includes(ext))continue;const b=Buffer.alloc(12),fd=fs.openSync(f,'r');try{fs.readSync(fd,b,0,b.length,0)}finally{fs.closeSync(fd)}const png=b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])),jpeg=b[0]===255&&b[1]===216&&b[2]===255,webp=b.toString('ascii',0,4)==='RIFF'&&b.toString('ascii',8,12)==='WEBP';if((ext==='.png'&&png)||(['.jpg','.jpeg'].includes(ext)&&jpeg)||(ext==='.webp'&&webp))input.push({type:'localImage',path:f})}
  return {digest,input};
 }
-function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.join(__dirname,'data'),newClient=()=>new Rpc().init(),newChatCwd=path.join(os.homedir(),'Documents','Codex','CodexPocket Chats'),host=HOST,origin=ORIGIN,uploadDir=path.join(newChatCwd,'Attachments'),uploadMaxBytes=MAX_UPLOAD,exportDir=path.join(newChatCwd,'Exports'),pushEnabled=false,pushFactory=null,auth,station,admin,tls,updates,historyRoots=[],hudHome=null}={}){
+function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.join(__dirname,'data'),newClient=()=>new Rpc().init(),newChatCwd=path.join(os.homedir(),'Documents','Codex','CodexPocket Chats'),host=HOST,origin=ORIGIN,uploadDir=path.join(newChatCwd,'Attachments'),uploadMaxBytes=MAX_UPLOAD,exportDir=path.join(newChatCwd,'Exports'),pushEnabled=false,pushFactory=null,auth,station,admin,tls,updates,historyRoots=[],hudHome=null,phoneKey=null}={}){
  if(!verify||!host||!origin)throw Error('Verifier and hostname are required');fs.mkdirSync(receiptDir,{recursive:true});
  const root=station?newChatCwd:null;
  const roots=station?[...new Set([root,...historyRoots].map(p=>path.resolve(p)))]:null;
@@ -248,6 +248,10 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
     if(req.method==='GET'&&['/login.js','/recovery.js','/style.css','/station.css'].includes(route))return file(route.slice(1));
     if(route.startsWith('/auth/'))return json(res,200,await auth.handle(req,res,route.slice(6),req.method==='POST'?await body(req):null));
     if(!auth.session(req)){
+     // A fresh proof on a denied request binds the HTTPS route to this local profile.
+     const probe=req.headers['x-pocket-probe'];
+     if(phoneKey?.length===32&&req.method==='GET'&&route==='/api/node'&&/^[a-f0-9]{48}$/.test(probe))
+      res.setHeader('X-Pocket-Proof',crypto.createHmac('sha256',phoneKey).update(probe).digest('hex'));
      if(req.method==='GET'&&route==='/')return file('login.html');
      throw new HttpError(401,'请重新登录');
     }
@@ -273,7 +277,7 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
      const {jobId}=await body(req);await queue.cancel(jobId);return json(res,200,{});
     }
     if(req.method==='GET'&&route==='/station.js')return file('station.js');
-    if(req.method==='GET'&&route==='/api/node')return json(res,200,{...station,workspaceCount:roots.length,build:'3.5.0-rc.11',version:require('./package.json').version,platform:process.platform,update:updates?.latest});
+    if(req.method==='GET'&&route==='/api/node')return json(res,200,{...station,workspaceCount:roots.length,build:'3.5.0-rc.12',version:require('./package.json').version,platform:process.platform,update:updates?.latest});
     if(req.method==='GET'&&route==='/api/metrics')return json(res,200,{...await sample(),nodeId:station.nodeId,running:running()});
    }
    if(req.method==='GET'&&['/','/submission-journal.js','/app.js','/style.css','/app.webmanifest','/sw.js','/icon-192.png','/icon-512.png','/apple-touch-icon.png'].includes(route)){let file=route==='/'?'index.html':route.slice(1);let type={'index.html':'text/html; charset=utf-8','app.js':'text/javascript; charset=utf-8','submission-journal.js':'text/javascript; charset=utf-8','sw.js':'text/javascript; charset=utf-8','style.css':'text/css; charset=utf-8','app.webmanifest':'application/manifest+json'}[file]||'image/png';res.writeHead(200,{'Content-Type':type});res.end(fs.readFileSync(path.join(__dirname,'web',file)));return}

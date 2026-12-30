@@ -2,6 +2,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
+if [[ -f app/station.cjs ]]; then cd app; fi
 export POCKET_HOME="${POCKET_HOME:-$HOME/.pocket-workstation}"
 export PATH="$PWD/bin:$PATH"
 unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"

@@ -56,7 +56,7 @@ namespace PocketHud {
  }
  public sealed class Metric {public string Value,Detail;public double? Percent;public bool Alert;public Metric(string value,string detail,double? percent=null,bool alert=false){Value=value;Detail=detail;Percent=percent;Alert=alert;}}
  // A notification episode is keyed by the actual metric, not the changing concatenated message.
- public sealed class AlertGate {
+ public sealed partial class AlertGate {
   readonly Dictionary<string,double> sent=new Dictionary<string,double>();
   static bool KnownNormal(Metric m){if(m==null||m.Alert)return false;return m.Value!="未知"&&m.Value!="未确认"&&m.Value!="未接入"&&m.Value!="采样中"&&m.Value!="数据过期"&&m.Value!="过期/不完整"&&m.Value!="未采样"&&m.Value!="未更新"&&m.Value!="等待";}
   public string[] Due(Settings s,Dictionary<string,Metric> values,double now){
@@ -72,23 +72,6 @@ namespace PocketHud {
     if(!sent.TryGetValue(k,out at)||(s.RepeatAlerts&&now-at>=s.AlertCooldownMinutes*60000.0)){due.Add(k);sent[k]=now;}
    }
    return due.ToArray();
-  }
-  public static void Verify(){
-   var s=new Settings{Pinned=new[]{"cpu","memory"},AlertCooldownMinutes=5};s.Normalize();var gate=new AlertGate();var now=Store.Epoch();
-   var values=new Dictionary<string,Metric>{{"cpu",new Metric("99%","test",99,true)},{"memory",new Metric("20%","test",20)}};
-   Action<bool,string> check=(ok,what)=>{if(!ok)throw new Exception("alert policy: "+what);};
-   check(gate.Due(s,values,now).SequenceEqual(new[]{"cpu"}),"first episode");
-   check(gate.Due(s,values,now+5000).Length==0,"never spam unchanged default");
-   values["cpu"]=new Metric("未知","stale");check(gate.Due(s,values,now+10000).Length==0,"unknown is not recovery");
-   values["cpu"]=new Metric("99%","test",99,true);check(gate.Due(s,values,now+15000).Length==0,"no new episode after stale");
-   values["memory"]=new Metric("95%","test",95,true);check(gate.Due(s,values,now+20000).SequenceEqual(new[]{"memory"}),"only newly alerting metric");
-   values["cpu"]=new Metric("20%","test",20);gate.Due(s,values,now+25000);values["cpu"]=new Metric("99%","test",99,true);check(gate.Due(s,values,now+30000).SequenceEqual(new[]{"cpu"}),"verified recovery permits new alert");
-   s.RepeatAlerts=true;check(gate.Due(s,values,now+60000).Length==0,"repeat cooldown");
-   check(gate.Due(s,values,now+360000).Length==2,"repeat after interval");
-   s.AlertMutedUntil=now+1200000;check(gate.Due(s,values,now+1000000).Length==0,"snooze suppresses output");
-   s.WindowsNotifications=false;check(gate.Due(s,values,now+1300000).Length==0,"Windows notifications off");
-   s.WindowsNotifications=true;s.Alerts=false;check(gate.Due(s,values,now+1400000).Length==0,"master mute");
-   s.Alerts=true;check(gate.Due(s,values,now+1500000).Length==2,"one current repeat after resume");
   }
  }
  // Anti-aliased native button surfaces, keeping Button/CheckBox accessibility and keyboard semantics.
@@ -128,7 +111,8 @@ namespace PocketHud {
    if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(ClientRectangle,-3,-3),ForeColor,fill);
   }
  }
- public sealed class Sampler {
+ public sealed partial class Sampler {
+  static partial void SampleFixture(Dictionary<string,Metric> d,Settings s,string clock);
   [StructLayout(LayoutKind.Sequential)] struct MEM {public uint Length,Load;public ulong TotalPhysical,AvailablePhysical,TotalPageFile,AvailablePageFile,TotalVirtual,AvailableVirtual,AvailableExtendedVirtual;}
   [DllImport("kernel32.dll")]static extern bool GlobalMemoryStatusEx(ref MEM status);
   [StructLayout(LayoutKind.Sequential)] struct FILETIME {public uint Low,High;public ulong Value{get{return ((ulong)High<<32)|Low;}}}
@@ -144,7 +128,7 @@ namespace PocketHud {
    var d=Tiles.Keys.ToDictionary(k=>k,k=>new Metric("未知","无可验证数据"));
    double now=Store.Epoch();string clock=DateTime.Now.ToString("HH:mm:ss");
    if(synthetic){
-    d["cpu"]=Percent(46,s.CpuThreshold,"模拟 · "+clock);d["memory"]=Percent(71,s.MemoryThreshold,"模拟 · "+clock);d["disk"]=Percent(58,s.DiskThreshold,"模拟 · "+clock);
+    SampleFixture(d,s,clock);
    }else if(!force&&localCache!=null&&now-localAt<s.RefreshSeconds*1000){foreach(var kv in localCache)d[kv.Key]=kv.Value;}else{
     FILETIME idle,kernel,user;if(GetSystemTimes(out idle,out kernel,out user)){
      ulong total=kernel.Value+user.Value;
@@ -208,7 +192,7 @@ namespace PocketHud {
    }catch(IOException){d["aws_state"]=new Metric("快照不可读","可选 AWS · 无新请求");}catch(UnauthorizedAccessException){d["aws_state"]=new Metric("快照不可读","可选 AWS · 无新请求");}catch(ArgumentException){d["aws_state"]=new Metric("快照格式无效","可选 AWS · 无新请求");}catch(InvalidOperationException){d["aws_state"]=new Metric("快照格式无效","可选 AWS · 无新请求");}catch(NotSupportedException){d["aws_state"]=new Metric("快照路径不支持","可选 AWS · 无新请求");}
   }
  }
- public class HudForm:Form {
+ public partial class HudForm:Form {
   // Directly ported from the owner's AWS Monitor v1.5.0 ThemedForm.Palette(false).
   Color Bg,Card,Track,Muted,Ink,Accent,Warning,Red,Edge,Pressed;
   void Palette(bool light){
@@ -272,7 +256,7 @@ namespace PocketHud {
    MouseUp+=(o,e)=>{if(!dragging)return;dragging=Capture=false;if(!moved)ToggleExpanded();else{settings.X=Left+Pad;settings.Y=Top+Pad;Save();}};
    hover.Tick+=(o,e)=>{if(!Visible||dragging||!Enabled)return;var p=Cursor.Position;HoverAt(Bounds.Contains(p)||(pane.Visible&&pane.Bounds.Contains(p)),clock.ElapsedMilliseconds);};
    motion.Tick+=(o,e)=>Animate();
-   var menu=new ContextMenuStrip();menu.Items.Add("显示 / 隐藏",null,(o,e)=>Toggle());menu.Items.Add("展开 / 收起",null,(o,e)=>ToggleExpanded());menu.Items.Add("立即刷新",null,(o,e)=>RefreshData(true));menu.Items.Add("编辑固定指标",null,(o,e)=>EditSettings());menu.Items.Add("云服务器设置…",null,(o,e)=>EditAws());menu.Items.Add("通知与告警…",null,(o,e)=>EditSettings(3));var pauseItem=menu.Items.Add("暂时静音告警",null,(o,e)=>{settings.AlertMutedUntil=Store.Epoch()+settings.AlertMuteMinutes*60000.0;Save();});var resumeItem=menu.Items.Add("恢复告警",null,(o,e)=>{settings.AlertMutedUntil=0;Save();CheckAlerts();});var terminalItem=menu.Items.Add("打开云服务器终端",null,(o,e)=>OpenAwsShortcut(settings.AwsTerminal,"Connect-Cloud-Terminal.cmd"));var buddyItem=menu.Items.Add("打开云端 WorkBuddy",null,(o,e)=>OpenAwsShortcut(settings.AwsBuddy,"Open-Cloud-WorkBuddy.cmd"));var loginItem=menu.Items.Add("重新授权 AWS（CLI）",null,(o,e)=>OpenAwsLogin());menu.Opening+=(o,e)=>{pauseItem.Text="静音告警 "+settings.AlertMuteMinutes+" 分钟";pauseItem.Enabled=settings.Alerts;resumeItem.Enabled=settings.AlertMutedUntil>Store.Epoch();terminalItem.Visible=buddyItem.Visible=loginItem.Visible=settings.AwsMonitoringEnabled();terminalItem.Enabled=AwsSettingsForm.ValidShortcut(settings.AwsTerminal,"Connect-Cloud-Terminal.cmd");buddyItem.Enabled=AwsSettingsForm.ValidShortcut(settings.AwsBuddy,"Open-Cloud-WorkBuddy.cmd");loginItem.Enabled=new AwsConfig(settings.AwsProfile,settings.AwsRegion,settings.AwsInstance).Valid();};menu.Items.Add("退出状态中心（不停止 Pocket）",null,(o,e)=>{settings.Enabled=false;Save();quitting=true;Close();});
+   var menu=new ContextMenuStrip();menu.Items.Add("显示 / 隐藏",null,(o,e)=>Toggle());menu.Items.Add("展开 / 收起",null,(o,e)=>ToggleExpanded());menu.Items.Add("立即刷新",null,(o,e)=>RefreshData(true));menu.Items.Add("编辑固定指标",null,(o,e)=>EditSettings());menu.Items.Add("云服务器设置…",null,(o,e)=>EditAws());menu.Items.Add("通知与告警…",null,(o,e)=>EditSettings(3));var pauseItem=menu.Items.Add("暂时静音告警",null,(o,e)=>{settings.AlertMutedUntil=Store.Epoch()+settings.AlertMuteMinutes*60000.0;Save();});var resumeItem=menu.Items.Add("恢复告警",null,(o,e)=>{settings.AlertMutedUntil=0;Save();CheckAlerts();});var terminalItem=menu.Items.Add("打开云服务器终端",null,(o,e)=>OpenAwsShortcut(settings.AwsTerminal,"Connect-Cloud-Terminal.cmd"));var buddyItem=menu.Items.Add("打开云端 WorkBuddy",null,(o,e)=>OpenAwsShortcut(settings.AwsBuddy,"Open-Cloud-WorkBuddy.cmd"));var loginItem=menu.Items.Add("重新授权 AWS（CLI）",null,(o,e)=>OpenAwsLogin());menu.Opening+=(o,e)=>{pauseItem.Text="静音告警 "+settings.AlertMuteMinutes+" 分钟";pauseItem.Enabled=settings.Alerts;resumeItem.Enabled=settings.AlertMutedUntil>Store.Epoch();terminalItem.Visible=buddyItem.Visible=loginItem.Visible=settings.AwsMonitoringEnabled();terminalItem.Enabled=SettingsForm.ValidShortcut(settings.AwsTerminal,"Connect-Cloud-Terminal.cmd");buddyItem.Enabled=SettingsForm.ValidShortcut(settings.AwsBuddy,"Open-Cloud-WorkBuddy.cmd");loginItem.Enabled=new AwsConfig(settings.AwsProfile,settings.AwsRegion,settings.AwsInstance).Valid();};menu.Items.Add("退出状态中心（不停止 Pocket）",null,(o,e)=>{settings.Enabled=false;Save();quitting=true;Close();});
    tray=new NotifyIcon{Icon=PocketIcons.Tray,Text="Pocket 状态中心",Visible=!test,ContextMenuStrip=menu};tray.DoubleClick+=(o,e)=>Toggle();timer=new System.Windows.Forms.Timer{Interval=5000};timer.Tick+=(o,e)=>RefreshData();
    ContextMenuStrip=menu;
    FormClosing+=(o,e)=>{if(!quitting&&!test&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;HideHud();}else{timer.Stop();hover.Stop();motion.Stop();sampler.DisableActive(settings);tray.Visible=false;}};
@@ -607,77 +591,18 @@ namespace PocketHud {
    }finally{applying=false;}
    if(pillChanged)RenderNow(false);if(detailChanged)RenderNow(true);
   }
-  public string TestMetric(string key){return values.ContainsKey(key)?values[key].Value:"";}
   public void RefreshData(bool force=false){if(busy){if(force){pending=true;generation++;}return;}busy=true;var copy=settings.Copy();int version=generation;ThreadPool.QueueUserWorkItem(_=>{try{var snapshot=sample(copy,force);Post(()=>{if(version==generation){ApplyValues(snapshot);CheckAlerts();Notice("更新 "+DateTime.Now.ToString("HH:mm:ss"));}Complete();});}catch(Exception){Post(()=>{if(version==generation){ApplyValues(new Dictionary<string,Metric>());Notice("采样失败");}Complete();});}});}
   void Complete(){busy=false;if(pending){pending=false;RefreshData(true);}}
   void Post(Action action){if(!IsDisposed&&IsHandleCreated)try{BeginInvoke(action);}catch(InvalidOperationException){} }
   void CheckAlerts(){if(test)return;var due=alertGate.Due(settings,values,Store.Epoch());if(due.Length>0)tray.ShowBalloonTip(5000,"Pocket 状态中心告警",String.Join("、",due.Select(Tiles.Name)),ToolTipIcon.Warning);}
   void SettingsChanged(){generation++;sampler.DisableActive(settings);if(!settings.AwsMonitoringEnabled())values=values.Where(x=>!x.Key.StartsWith("aws_")).ToDictionary(x=>x.Key,x=>x.Value);Save();Rebuild();RefreshData(true);}
   void EditAws(){EditSettings(2);}
-  void OpenAwsShortcut(string file,string expected){if(!AwsSettingsForm.ValidShortcut(file,expected)){MessageBox.Show(this,"未配置有效的本地授权快捷方式");return;}if(MessageBox.Show(this,"打开已配置的本地快捷方式，可能建立远程连接。","Pocket AWS",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(file){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(file)});}
+  void OpenAwsShortcut(string file,string expected){if(!SettingsForm.ValidShortcut(file,expected)){MessageBox.Show(this,"未配置有效的本地授权快捷方式");return;}if(MessageBox.Show(this,"打开已配置的本地快捷方式，可能建立远程连接。","Pocket AWS",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(file){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(file)});}
   void OpenAwsLogin(){var c=new AwsConfig(settings.AwsProfile,settings.AwsRegion,settings.AwsInstance);string exe=CliAwsRunner.Executable();if(!c.Valid()||exe==null){MessageBox.Show(this,"请先配置且安装 AWS CLI");return;}if(MessageBox.Show(this,"使用官方 AWS CLI 重新授权当前配置，将打开登录流程。","Pocket AWS",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe,"sso login --profile "+CliAwsRunner.Quote(c.Profile)){UseShellExecute=true});}
   public void EditSettings(){EditSettings(0);}
-  public void EditSettings(int tab){bool old=settings.LightTheme;using(var panel=new SettingsForm(settings,tab,PreviewTheme)){if(panel.ShowDialog(this)==DialogResult.OK){settings.Normalize();TopMost=settings.Topmost;PreviewTheme(settings.LightTheme);SettingsChanged();}else PreviewTheme(old);}}
-  public void CaptureForTest(string output,string name){
-   if(!test)throw new InvalidOperationException();
-   RenderNow(false);if(pane.Visible)RenderNow(true);
-   var bounds=pane.Visible?Rectangle.Union(Bounds,pane.Bounds):Bounds;
-   using(var image=new Bitmap(bounds.Width,bounds.Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
-   using(var g=Graphics.FromImage(image)){
-    if(pillFrame==null)throw new Exception("missing alpha surface");
-    if(pillFrame.GetPixel(0,0).A!=0)throw new Exception("nontransparent exterior");
-    int partial=0;for(int y=0;y<Px(32);y++)for(int x=0;x<Px(32);x++){int alpha=pillFrame.GetPixel(x,y).A;if(alpha>0&&alpha<255)partial++;}
-    if(partial<10)throw new Exception("missing antialiased edge");
-    if(name=="compact")File.WriteAllText(Path.Combine(output,"edge-alpha.txt"),"Partial-alpha corner pixels: "+partial+"; fully transparent outside corner; Monitor premultiplied alpha renderer");
-    g.DrawImageUnscaled(pillFrame,Left-bounds.X,Top-bounds.Y);
-    if(pane.Visible&&detailFrame!=null)g.DrawImageUnscaled(detailFrame,pane.Left-bounds.X,pane.Top-bounds.Y);
-    image.Save(Path.Combine(output,name+".png"),System.Drawing.Imaging.ImageFormat.Png);
-   }
-  }
-  public void WaitMotion(){
-   var until=clock.ElapsedMilliseconds+900;
-   while(motion.Enabled&&clock.ElapsedMilliseconds<until){Application.DoEvents();Thread.Sleep(8);}
-   if(motion.Enabled)throw new Exception("animation timeout");
-  }
-  public void ExerciseHoverForTest(string output){
-   if(!test)throw new InvalidOperationException();
-   var bounds=Bounds;var fg=GetForegroundWindow();var trace=new List<string>();
-   HoverAt(true,10);HoverAt(true,100);if(pane.Visible)throw new Exception("early hover");
-   HoverAt(true,250);WaitMotion();
-   var after=GetForegroundWindow();if(!pane.Visible||Bounds!=bounds||(after!=fg&&(after==Handle||after==pane.Handle)))throw new Exception("hover check: visible="+pane.Visible+", old="+bounds+", current="+Bounds+", activated="+(after==Handle||after==pane.Handle));
-   trace.Add("hover opens without activation");CaptureForTest(output,"hover");
-   HoverAt(false,300);HoverAt(false,650);WaitMotion();
-   if(pane.Visible||Bounds!=bounds)throw new Exception("leave");
-   trace.Add("leave collapses");
-   OnMouseDown(new MouseEventArgs(MouseButtons.Left,1,10,10,0));OnMouseUp(new MouseEventArgs(MouseButtons.Left,1,10,10,0));WaitMotion();
-   HoverAt(false,700);HoverAt(false,1200);
-   if(!pane.Visible||settings.Collapsed||Bounds!=bounds)throw new Exception("pin");
-   trace.Add("click persists on leave");pin.PerformClick();WaitMotion();
-   if(pane.Visible||Bounds!=bounds||!settings.Collapsed)throw new Exception("unpin");
-   trace.Add("unpin closes, anchor unchanged");
-   File.WriteAllLines(Path.Combine(output,"interaction.txt"),trace);
-  }
-  [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
-  public long ExerciseRefreshForTest(){
-   if(!test)throw new InvalidOperationException();if(settings.Collapsed)ToggleExpanded();WaitMotion();
-   var rect=Bounds;var side=pane.Bounds;var controls=pane.Controls.Cast<Control>().Concat(new Control[]{this,pane}).ToArray();
-   var first=controls.Select(c=>c.Handle).ToArray();var positions=controls.Select(c=>c.Bounds).ToArray();var focused=GetForegroundWindow();
-   int layouts=0,invalid=0;
-   LayoutEventHandler onLayout=(o,e)=>layouts++;InvalidateEventHandler changed=(o,e)=>invalid++;
-   Layout+=onLayout;pane.Layout+=onLayout;Invalidated+=changed;pane.Invalidated+=changed;
-   var watch=System.Diagnostics.Stopwatch.StartNew();var original=values;
-   try{
-    ApplyValues(new Dictionary<string,Metric>(values));if(invalid!=0)throw new Exception("unchanged invalidation");
-    for(int i=0;i<120;i++){
-     var next=new Dictionary<string,Metric>(values);next["cpu"]=new Metric(i%100+"%","synthetic",i%100,i%100>90);ApplyValues(next);Update();pane.Update();
-     if(Bounds!=rect||pane.Bounds!=side||!controls.Select(x=>x.Handle).SequenceEqual(first)||!controls.Select(x=>x.Bounds).SequenceEqual(positions)||(GetForegroundWindow()!=focused&&(GetForegroundWindow()==Handle||GetForegroundWindow()==pane.Handle)))throw new Exception("refresh changed layout, focus or handles");
-    }
-    ApplyValues(original);
-   }finally{Layout-=onLayout;pane.Layout-=onLayout;Invalidated-=changed;pane.Invalidated-=changed;}
-   watch.Stop();if(layouts!=0||invalid<120)throw new Exception("layout events "+layouts+" invalidations "+invalid);if(watch.ElapsedMilliseconds>3000)throw new Exception("refresh CPU-bound");return watch.ElapsedMilliseconds;
-  }
+  public void EditSettings(int tab){bool old=settings.LightTheme;using(var panel=new SettingsForm(settings,tab,PreviewTheme,Path.GetDirectoryName(config))){if(panel.ShowDialog(this)==DialogResult.OK){settings.Normalize();TopMost=settings.Topmost;PreviewTheme(settings.LightTheme);SettingsChanged();}else PreviewTheme(old);}}
  }
- public sealed class DragOrderList:ListBox {
+ public sealed partial class DragOrderList:ListBox {
   const string DragFormat="PocketHud.PinnedTile";int downIndex=-1,insert=-1;Point mouseDown;bool dragging;
   public DragOrderList(){AllowDrop=true;DrawMode=DrawMode.OwnerDrawFixed;ItemHeight=27;}
   protected override void OnDrawItem(DrawItemEventArgs e){
@@ -698,11 +623,11 @@ namespace PocketHud {
   protected override void OnDragEnter(DragEventArgs e){OnDragOver(e);}
   protected override void OnDragLeave(EventArgs e){base.OnDragLeave(e);insert=-1;Invalidate();}
   protected override void OnDragDrop(DragEventArgs e){base.OnDragDrop(e);int i=DragIndex(e);if(i>=0)MoveToInsertion(i,InsertionAt(PointToClient(new Point(e.X,e.Y))));insert=-1;Invalidate();}
-  public void ExerciseDragForTest(){if(Items.Count<3)throw new Exception("need three pinned entries");int index=0;string key=((SettingsForm.Entry)Items[index]).Key;var data=new DataObject();data.SetData(DragFormat,key);var rect=GetItemRectangle(2);var pt=PointToScreen(new Point(rect.Left+10,rect.Bottom-3));var ev=new DragEventArgs(data,1,pt.X,pt.Y,DragDropEffects.Move,DragDropEffects.None);dragging=true;try{OnDragEnter(ev);if(ev.Effect!=DragDropEffects.Move||insert!=3)throw new Exception("drag target not detected");OnDragDrop(ev);if(((SettingsForm.Entry)Items[2]).Key!=key)throw new Exception("drop order not applied");MoveToInsertion(2,0);}finally{dragging=false;insert=-1;Invalidate();}}
   public void MoveToInsertion(int from,int target){if(from<0||from>=Items.Count||target<0||target>Items.Count)return;int destination=target>from?target-1:target;if(destination==from)return;var item=Items[from];Items.RemoveAt(from);Items.Insert(destination,item);SelectedIndex=destination;Invalidate();}
  }
 
- public class SettingsForm:Form {
+ public partial class SettingsForm:Form {
+  public static bool ValidShortcut(string path,string expected){try{return !String.IsNullOrWhiteSpace(path)&&Path.IsPathRooted(path)&&!path.StartsWith(@"\\")&&Path.GetFileName(path).Equals(expected,StringComparison.OrdinalIgnoreCase)&&File.Exists(path)&&(File.GetAttributes(path)&FileAttributes.ReparsePoint)==0;}catch(ArgumentException){return false;}catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}}
   // Match the owner's Monitor palette; separate categories and keep the single global order list.
   Color Bg,Surface,Track,Ink,Muted,Accent,Edge;bool light;
   readonly Action<bool> preview;
@@ -722,7 +647,7 @@ namespace PocketHud {
   [DllImport("dwmapi.dll")]static extern int DwmSetWindowAttribute(IntPtr handle,int attr,ref int value,int size);
   protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);CaptionPalette();}
   void CaptionPalette(){if(!IsHandleCreated)return;int dark=light?0:1;try{DwmSetWindowAttribute(Handle,20,ref dark,4);}catch(DllNotFoundException){}catch(EntryPointNotFoundException){}}
-  public SettingsForm(Settings s,int selectedTab=0,Action<bool> preview=null){
+  public SettingsForm(Settings s,int selectedTab=0,Action<bool> preview=null,string home=null){
    settings=s;this.preview=preview;Palette(s.LightTheme);PocketIcons.Apply(this);Text="Pocket 状态中心设置";StartPosition=FormStartPosition.CenterParent;BackColor=Bg;ForeColor=Ink;
    AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;ClientSize=new Size(744,564);MinimumSize=new Size(700,570);FormBorderStyle=FormBorderStyle.Sizable;MaximizeBox=false;MinimizeBox=false;
    Font=new Font("Microsoft YaHei UI",9);
@@ -790,7 +715,9 @@ namespace PocketHud {
    cloudSwitch.CheckedChanged+=(o,e)=>RefreshCloudGate(true);
    RefreshCloudGate(false);
    okButton.Click+=(o,e)=>SaveSettings();
-   Controls.Add(root);tabs.SelectedIndex=Math.Max(0,Math.Min(selectedTab,3));ApplySettingsTheme();
+   Controls.Add(root);
+   AddPhoneTab(home,root,right,controls,buttons,cancel);
+   tabs.SelectedIndex=Math.Max(0,Math.Min(selectedTab,tabs.PageCount-1));ApplySettingsTheme();
   }
   Panel Page(string title){return tabs.AddPage(title);}
   TableLayoutPanel Body(Panel page){
@@ -861,6 +788,7 @@ namespace PocketHud {
   void ApplySettingsTheme(){
    BackColor=Bg;ForeColor=Ink;CaptionPalette();
    tabs.ApplyPalette(Bg,Surface,Accent,Ink);
+   PhonePalette();
    foreach(var tile in tiles.Values)TileColor(tile);
    cloudSwitch.SetPalette(Bg,Track,Muted,Accent,Ink);((CloudSwitch)top).SetPalette(Bg,Track,Muted,Accent,Ink);((CloudSwitch)alerts).SetPalette(Bg,Track,Muted,Accent,Ink);
    ((CloudSwitch)windowsAlerts).SetPalette(Bg,Track,Muted,Accent,Ink);((CloudSwitch)repeatAlerts).SetPalette(Bg,Track,Muted,Accent,Ink);
@@ -907,23 +835,24 @@ namespace PocketHud {
   TextBox Field(TableLayoutPanel p,string title,string value){var f=new TextBox{Text=value??"",Dock=DockStyle.Fill,BackColor=Surface,ForeColor=Ink,BorderStyle=BorderStyle.FixedSingle,Margin=new Padding(4,6,4,5),AccessibleName=title};AddPair(p,new Label{Text=title,Dock=DockStyle.Fill,ForeColor=Ink,TextAlign=ContentAlignment.MiddleLeft},f,36);return f;}
   TextBox Shortcut(TableLayoutPanel p,string value,string name,string expected){
    var f=new TextBox{Text=value??"",ReadOnly=true,Dock=DockStyle.Fill,BackColor=Surface,ForeColor=Ink,BorderStyle=BorderStyle.FixedSingle,Margin=new Padding(4,6,4,5)};
-   var b=Btn(name,120);b.Dock=DockStyle.Fill;b.Click+=(o,e)=>{using(var d=new OpenFileDialog{Filter="已有授权快捷脚本|"+expected,CheckFileExists=true})if(d.ShowDialog(this)==DialogResult.OK){if(AwsSettingsForm.ValidShortcut(d.FileName,expected))f.Text=d.FileName;else MessageBox.Show(this,"请选择名称匹配的本机已有脚本");}};
+   var b=Btn(name,120);b.Dock=DockStyle.Fill;b.Click+=(o,e)=>{using(var d=new OpenFileDialog{Filter="已有授权快捷脚本|"+expected,CheckFileExists=true})if(d.ShowDialog(this)==DialogResult.OK){if(SettingsForm.ValidShortcut(d.FileName,expected))f.Text=d.FileName;else MessageBox.Show(this,"请选择名称匹配的本机已有脚本");}};
    AddPair(p,f,b,36);return f;
   }
   public class Entry{public string Key;public Entry(string key){Key=key;}public override string ToString(){return Tiles.Name(Key);}}
   sealed class TabStrip:Panel{
-   readonly TableLayoutPanel header=new TableLayoutPanel{Dock=DockStyle.Top,Height=36,RowCount=1,ColumnCount=4};
+   readonly TableLayoutPanel header=new TableLayoutPanel{Dock=DockStyle.Top,Height=36,RowCount=1,ColumnCount=5};
    readonly Panel content=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,6,0,0)};
    readonly List<Panel> pages=new List<Panel>();readonly List<Button> buttons=new List<Button>();
    Color bg,surface,accent,ink;int selected;
-   public TabStrip(){AccessibleRole=AccessibleRole.PageTabList;for(int i=0;i<4;i++)header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,25));Controls.Add(content);Controls.Add(header);}
+   public TabStrip(){AccessibleRole=AccessibleRole.PageTabList;for(int i=0;i<5;i++)header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,20));Controls.Add(content);Controls.Add(header);}
+   public event Action Changed;
    public int PageCount{get{return pages.Count;}}
-   public int SelectedIndex{get{return selected;}set{if(value<0||value>=pages.Count)return;selected=value;for(int i=0;i<pages.Count;i++){pages[i].Visible=i==selected;if(i==selected)pages[i].BringToFront();}PaintSelection();}}
+   public int SelectedIndex{get{return selected;}set{if(value<0||value>=pages.Count)return;selected=value;for(int i=0;i<pages.Count;i++){pages[i].Visible=i==selected;if(i==selected)pages[i].BringToFront();}PaintSelection();if(Changed!=null)Changed();}}
    public Panel AddPage(string title){
     int i=pages.Count;var page=new Panel{Dock=DockStyle.Fill,Padding=new Padding(3),BackColor=Color.FromArgb(14,16,19),AccessibleName=title};pages.Add(page);content.Controls.Add(page);
-    var b=new RoundedButton{Text=title,Dock=DockStyle.Fill,FlatStyle=FlatStyle.Flat,Margin=new Padding(0,0,i==3?0:3,0),UseVisualStyleBackColor=false,Cursor=Cursors.Hand,AccessibleRole=AccessibleRole.PageTab,AccessibleName=title};
+    var b=new RoundedButton{Text=title,Dock=DockStyle.Fill,FlatStyle=FlatStyle.Flat,Margin=new Padding(0,0,i==4?0:3,0),UseVisualStyleBackColor=false,Cursor=Cursors.Hand,AccessibleRole=AccessibleRole.PageTab,AccessibleName=title};
     b.FlatAppearance.BorderSize=0;b.Click+=(o,e)=>SelectedIndex=i;
-    b.KeyDown+=(o,e)=>{if(e.KeyCode==Keys.Left||e.KeyCode==Keys.Right){SelectedIndex=(selected+(e.KeyCode==Keys.Left?3:1))%4;buttons[selected].Focus();e.Handled=true;}};
+    b.KeyDown+=(o,e)=>{if(e.KeyCode==Keys.Left||e.KeyCode==Keys.Right){SelectedIndex=(selected+(e.KeyCode==Keys.Left?pages.Count-1:1))%pages.Count;buttons[selected].Focus();e.Handled=true;}};
     buttons.Add(b);header.Controls.Add(b,i,0);page.Visible=i==selected;return page;
    }
    public void ApplyPalette(Color background,Color card,Color teal,Color text){bg=background;surface=card;accent=teal;ink=text;BackColor=header.BackColor=content.BackColor=bg;foreach(var page in pages)page.BackColor=bg;PaintSelection();}
@@ -944,55 +873,27 @@ namespace PocketHud {
    }
    protected override void OnCheckedChanged(EventArgs e){base.OnCheckedChanged(e);Invalidate();}
   }
-  void Screenshot(string output,string name,int tab){
-   tabs.SelectedIndex=tab;Application.DoEvents();using(var image=new Bitmap(Width,Height)){DrawToBitmap(image,new Rectangle(Point.Empty,image.Size));image.Save(Path.Combine(output,name));}
-  }
-  public void CaptureTabsForTest(string output){
-   if(tabs.PageCount!=4||cloudSwitch.Checked)throw new Exception("default category/gate");
-   Screenshot(output,"settings.png",0);Screenshot(output,"settings-computer.png",0);Screenshot(output,"settings-codex.png",1);Screenshot(output,"settings-cloud.png",2);Screenshot(output,"aws-settings.png",2);Screenshot(output,"settings-alerts.png",3);
-   ChangeTheme(true);Screenshot(output,"settings-light-computer.png",0);Screenshot(output,"settings-light-codex.png",1);Screenshot(output,"settings-light-cloud.png",2);Screenshot(output,"settings-light-alerts.png",3);ChangeTheme(false);tabs.SelectedIndex=2;Application.DoEvents();
-   if(cloudSwitch.Enabled||order.Items.Cast<Entry>().Any(e=>e.Key.StartsWith("aws_")))throw new Exception("unconfigured cloud exposed");
-   profile.Text="synthetic_profile";region.Text="ap-southeast-2";instance.Text="i-0123456789abcdef0";
-   if(!cloudSwitch.Enabled||cloudSwitch.Checked)throw new Exception("cloud should be available but remain off");
-   cloudSwitch.Checked=true;Application.DoEvents();if(!cloudOptions.Visible||!order.Items.Cast<Entry>().Any(e=>e.Key.StartsWith("aws_")))throw new Exception("enabled cloud options/default pins missing");
-   Screenshot(output,"settings-cloud-enabled.png",2);Screenshot(output,"aws-settings-enabled.png",2);
-   cloudSwitch.Checked=false;Application.DoEvents();if(cloudOptions.Visible||order.Items.Cast<Entry>().Any(e=>e.Key.StartsWith("aws_")))throw new Exception("off must hide cloud metrics");
-   profile.Text="";region.Text="";instance.Text="";repeatAlerts.Checked=true;alertCooldown.Value=15;alertMute.Value=45;muteUntil=Store.Epoch()+45*60000;RefreshAlertControls();if(!alertCooldown.Enabled||muteUntil<=Store.Epoch())throw new Exception("repeat and snooze controls");Screenshot(output,"settings-alerts-snoozed.png",3);repeatAlerts.Checked=false;muteUntil=0;RefreshAlertControls();tabs.SelectedIndex=0;
-  }
-  public void ExerciseForTest(){order.ExerciseDragForTest();string old=((Entry)order.Items[0]).Key;order.MoveToInsertion(0,order.Items.Count);if(((Entry)order.Items[order.Items.Count-1]).Key!=old)throw new Exception("drag move to end");order.MoveToInsertion(order.Items.Count-1,0);if(((Entry)order.Items[0]).Key!=old)throw new Exception("drag move to start");order.SelectedIndex=1;string first=((Entry)order.Items[1]).Key;Reorder(-1);if(((Entry)order.Items[0]).Key!=first)throw new Exception("排序未生效");tiles[first].Checked=false;themeLight.PerformClick();okButton.PerformClick();if(settings.Pinned.Contains(first)||settings.AwsMonitoringEnabled()||!settings.LightTheme)throw new Exception("固定状态或默认关闭未保存");}
   public void Reorder(int delta){int i=order.SelectedIndex,j=i+delta;if(i<0||j<0||j>=order.Items.Count)return;order.MoveToInsertion(i,j>i?j+1:j);}
  }
 
- public static class Program {
-  static void Assert(bool value,string name){if(!value)throw new Exception("HUD self-test: "+name);}
-  static void SelfCheck(string output){
-   string folder=Path.Combine(output,"checks");Directory.CreateDirectory(folder);var settings=new Settings();settings.Order=new[]{"quota","cpu","cpu","bad"};settings.Pinned=new[]{"quota","bad"};settings.RefreshSeconds=0;settings.Normalize();Assert(settings.Order[0]=="quota"&&settings.Order.Length==Tiles.Keys.Length&&settings.RefreshSeconds==5&&settings.Pinned.SequenceEqual(new[]{"quota"}),"normalization");
-   string cfg=Path.Combine(folder,"settings.json");Store.Save(cfg,settings);var restored=Store.Load(cfg);Assert(restored.Order.SequenceEqual(settings.Order)&&restored.Pinned.SequenceEqual(settings.Pinned),"roundtrip");
-   var sampler=new Sampler();var live=sampler.Read(restored,folder,false);Thread.Sleep(150);live=sampler.Read(restored,folder,false,true);Assert(live["cpu"].Percent.HasValue&&live["memory"].Percent.HasValue&&live["disk"].Percent.HasValue,"local resource provider");var d=sampler.Read(restored,folder,true);Assert(d["pocket"].Value=="未确认"&&d["quota"].Value=="未知"&&d["aws_state"].Value=="未知","missing telemetry; cloud off");
-   var now=Store.Epoch();string snap=Path.Combine(folder,"hud-status.json");File.WriteAllText(snap,new JavaScriptSerializer().Serialize(new{schema=1,sampledAt=now,jobs=new{running=2,queued=0,waiting_approval=0,waiting_quota=0},quota=new{remaining=3,resetsAt=now+3600000,sampledAt=now}}));d=sampler.Read(restored,folder,true);Assert(d["pocket"].Value=="在线"&&d["agent"].Value=="运行 2"&&d["quota"].Alert,"verified fixture");
-   File.WriteAllText(snap,new JavaScriptSerializer().Serialize(new{schema=1,sampledAt=now,codex=new{running=2,approval=1,input=1,unknown=1,complete=true,sampledAt=now},weeklyQuota=new{remaining=20,resetsAt=now+86400000,sampledAt=now}}));d=sampler.Read(restored,folder,true);Assert(d["codex_running"].Value=="≥2"&&d["codex_waiting"].Value=="≥2"&&d["quota_week"].Value=="20%","independent verified subset and weekly quota");
-   File.WriteAllText(snap,new JavaScriptSerializer().Serialize(new{schema=1,sampledAt=now,codex=new{running=0,approval=0,input=0,unknown=1,complete=false,sampledAt=now},weeklyQuota=new{remaining=20,resetsAt=now-1,sampledAt=now}}));d=sampler.Read(restored,folder,true);Assert(d["codex_running"].Value=="未知"&&d["quota_week"].Value=="未知","incomplete zero or expired quota unknown");
-   string aws=Path.Combine(folder,"aws-snapshot.json");File.WriteAllText(aws,new JavaScriptSerializer().Serialize(new{Fresh=true,State="running",Cpu=37,Mem=66,Disk=89,Swap=2,Credit="$10.00"}));restored.AwsSnapshot=aws;d=sampler.Read(restored,folder,true);Assert(d["aws_state"].Value=="未知"&&d["aws_cpu"].Value=="未知","disabled AWS snapshot is inert");restored.AwsActive=true;d=sampler.Read(restored,folder,true);Assert(d["aws_cpu"].Value=="未知"&&!restored.AwsMonitoringEnabled(),"incomplete AWS config is inert");restored.AwsActive=false;sampler.ReadAws(restored,d,Store.Epoch());Assert(d["aws_state"].Value=="运行中"&&d["aws_cpu"].Value=="37%","legacy parser only");File.SetLastWriteTimeUtc(aws,DateTime.UtcNow.AddHours(-2));d=sampler.Read(restored,folder,true);sampler.ReadAws(restored,d,Store.Epoch());Assert(d["aws_state"].Value=="过期/不完整"&&d["aws_cpu"].Value=="未知","stale legacy snapshot parser");
-   File.WriteAllText(snap,new JavaScriptSerializer().Serialize(new{schema=1,sampledAt=now-600000,jobs=new{running=2},quota=new{remaining=3,resetsAt=now+3600000,sampledAt=now}}));d=sampler.Read(restored,folder,true);Assert(d["pocket"].Value=="未确认"&&d["quota"].Value=="未知","stale heartbeat");
-  }
-  // WorkBuddy proposed coalesced latest-generation and stable bounds tests; adapted to the actual form.
-  static void DelayedRefreshCheck(string output){
-   using(var gate=new ManualResetEventSlim(false)){int calls=0,ticks=0;var s=new Settings{Collapsed=false};s.Pinned=new[]{"cpu","memory","disk"};
-    var source=new Func<Settings,bool,Dictionary<string,Metric>>((options,force)=>{int n=Interlocked.Increment(ref calls);if(n==1&&!gate.Wait(5000))throw new Exception("fixture timeout");return new Dictionary<string,Metric>{{"cpu",new Metric(n==1?"11%":"88%","synthetic delayed",n==1?11:88)}};});
-    using(var f=new HudForm(output,s,true,null,source))using(var probe=new System.Windows.Forms.Timer{Interval=25}){f.Show();var deadline=DateTime.UtcNow.AddSeconds(5);while(Volatile.Read(ref calls)==0&&DateTime.UtcNow<deadline){Application.DoEvents();Thread.Sleep(5);}Assert(calls==1,"first delayed sample started");var bounds=f.Bounds;probe.Tick+=(o,e)=>ticks++;probe.Start();
-     for(int i=0;i<100;i++){f.RefreshData(true);Application.DoEvents();Thread.Sleep(3);}Assert(ticks>3&&calls==1&&f.Bounds==bounds,"UI responsive while sampling blocked and requests coalesced");f.ToggleExpanded();Application.DoEvents();f.ToggleExpanded();Application.DoEvents();Assert(f.Bounds==bounds,"fold/unfold available during blocked sampler");using(var preferences=new SettingsForm(s)){preferences.Show();Application.DoEvents();Assert(preferences.Visible,"settings opened while sampling blocked");preferences.Close();}gate.Set();deadline=DateTime.UtcNow.AddSeconds(5);while(f.TestMetric("cpu")!="88%"&&DateTime.UtcNow<deadline){Application.DoEvents();Assert(f.TestMetric("cpu")!="11%","stale delayed result rejected");Thread.Sleep(5);}Assert(f.TestMetric("cpu")=="88%"&&calls==2&&f.Bounds==bounds,"latest delayed result with stable bounds");probe.Stop();File.AppendAllText(Path.Combine(output,"refresh-timing.txt"),"100 forced requests while first sampler blocked; worker calls: "+calls+"; UI timer ticks: "+ticks+"; fold/unfold/settings usable; stale 11% never shown; final 88%.\r\n");f.Close();}
-   }
-  }
+ public static partial class Program {
+  static partial void Verify(string output);
+  static partial void AttachChecks(HudForm form,Settings settings,string profile,string output);
   [DllImport("user32.dll")]static extern bool SetProcessDPIAware();
-  public static void Run(string profile,bool test,string output,bool forceShow){
-   SetProcessDPIAware();if(test)Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);if(test){SelfCheck(output);FixtureAwsRunner.Verify();AlertGate.Verify();}
-   string cfg=Path.Combine(profile,"hud-settings.json");var settings=Store.Load(cfg);
+  public static void Run(string profile,bool test,string output,bool forceShow,bool launch){
+   PhoneStatus.AppRoot=Environment.CurrentDirectory;
+   SetProcessDPIAware();if(test)Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);if(test)Verify(output);
+   string cfg=Path.Combine(profile,"hud-settings.json");bool firstLaunch=!File.Exists(cfg);var settings=Store.Load(cfg);
    string identity;using(var sha=SHA256.Create())identity=Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(Path.GetFullPath(profile).TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar).ToLowerInvariant()))).Replace("/","_");
    bool first;using(var mutex=new Mutex(true,"Local\\PocketHud-"+identity,out first))using(var showEvent=new EventWaitHandle(false,EventResetMode.AutoReset,"Local\\PocketHudShow-"+identity)){if(!first&&!test){if(forceShow)showEvent.Set();return;}try{
     if(!test){settings.Enabled=true;if(forceShow)settings.Hidden=false;Store.Save(cfg,settings);}
     var form=new HudForm(profile,settings,test);
     RegisteredWaitHandle register=null;if(!test){form.Shown+=(o,e)=>{register=ThreadPool.RegisterWaitForSingleObject(showEvent,(_,timedOut)=>{if(!form.IsDisposed)try{form.BeginInvoke((Action)(()=>form.ShowHud()));}catch(InvalidOperationException){}},null,-1,false);};}
-    if(test){form.Shown+=(o,e)=>{var timer=new System.Windows.Forms.Timer{Interval=1000};timer.Tick+=(oo,ee)=>{timer.Stop();form.CaptureForTest(output,"status-collapsed");form.ExerciseHoverForTest(output);var fastMs=form.ExerciseRefreshForTest();File.WriteAllText(Path.Combine(output,"refresh-timing.txt"),"120 differential updates (ms): "+fastMs+"; unchanged handle/bounds/focus, zero global layout events\r\n");Program.DelayedRefreshCheck(output);form.CaptureForTest(output,"hud");using(var panel=new SettingsForm(settings)){panel.Show();Application.DoEvents();panel.CaptureTabsForTest(output);panel.ExerciseForTest();panel.Close();}var agentDir=Path.Combine(output,"agent-fixture");Directory.CreateDirectory(agentDir);var stamp=Store.Epoch();File.WriteAllText(Path.Combine(agentDir,"hud-status.json"),new JavaScriptSerializer().Serialize(new{schema=1,sampledAt=stamp,jobs=new{running=1,queued=0,waiting_approval=0,waiting_quota=0},quota=new{remaining=64,resetsAt=stamp+3600000,sampledAt=stamp},codex=new{running=2,approval=1,input=0,unknown=0,complete=true,sampledAt=stamp},weeklyQuota=new{remaining=20,resetsAt=stamp+86400000,sampledAt=stamp}}));var agentOptions=new Settings{Collapsed=false};agentOptions.Pinned=new[]{"pocket","agent","codex_running","codex_waiting","quota","quota_week"};agentOptions.Normalize();using(var agentHud=new HudForm(agentDir,agentOptions,true)){agentHud.Show();for(int i=0;i<40;i++){Application.DoEvents();Thread.Sleep(25);}Assert(agentHud.TestMetric("codex_running")=="2"&&agentHud.TestMetric("codex_waiting")=="1"&&agentHud.TestMetric("quota_week")=="20%","mock agent HUD displayed");agentHud.CaptureForTest(output,"expanded");agentHud.PreviewTheme(true);agentHud.CaptureForTest(output,"expanded-light");agentHud.ToggleExpanded();agentHud.WaitMotion();agentHud.CaptureForTest(output,"compact-light");agentHud.PreviewTheme(false);agentHud.CaptureForTest(output,"compact");agentHud.Close();}var awsOptions=FixtureAwsRunner.Options();awsOptions.Collapsed=false;using(var awsHud=new HudForm(profile,awsOptions,true,new Sampler(new AwsCollector(new FixtureAwsRunner(),_=>{}),true))){awsHud.Show();for(int i=0;i<40;i++){Application.DoEvents();Thread.Sleep(25);}awsHud.RefreshData();for(int i=0;i<40;i++){Application.DoEvents();Thread.Sleep(25);}Assert(awsHud.TestMetric("aws_cpu")=="36%"&&awsHud.TestMetric("aws_credit").Contains("42.50"),"mock live HUD values");awsHud.CaptureForTest(output,"aws-mocked-hud");awsHud.Close();}Store.Save(Path.Combine(output,"checks","edited-settings.json"),settings);var savedSettings=Store.Load(Path.Combine(output,"checks","edited-settings.json"));Assert(savedSettings.Order.SequenceEqual(settings.Order)&&savedSettings.LightTheme==settings.LightTheme,"edited order and theme roundtrip");File.WriteAllText(Path.Combine(output,"PASS.txt"),"normalization, pin/order via native controls and drag insertion, persisted settings, missing/stale local heartbeat, quota alert, mocked AWS snapshot and stale suppression; opt-in mock EC2/SSM + credits, auth and stopped cases, default-off zero calls; independent scoped status and expired weekly quota; stable native status center panes/handles/position; four settings tabs; AWS invalid/off no monitoring, valid opt-in gate; Monitor light/dark palette preview and persistence; notification first episode, stale, repeat cooldown, snooze and off tests; no live AWS calls or notifications");form.Close();};timer.Start();};}
+    if(test)AttachChecks(form,settings,profile,output);
+    else if(launch)form.Shown+=(o,e)=>{
+     if(firstLaunch)form.BeginInvoke((Action)(()=>form.EditSettings(4)));
+     else form.CheckStartup(profile);
+    };
     try{Application.Run(form);}finally{if(register!=null)register.Unregister(null);}
    }finally{if(first)mutex.ReleaseMutex();}}
   }

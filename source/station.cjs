@@ -47,7 +47,14 @@ function start(createServer){
  if(admin)options.admin=require('./control.cjs').control(auth.db,home);
  else {
   options.historyRoots=d.historyRoots;
-  if(process.platform==='win32')options.hudHome=home;
+  if(process.platform==='win32'){
+   options.hudHome=home;
+   if(!d.access){
+    const key=path.join(home,'phone.key');
+    if(!fs.existsSync(key))fs.writeFileSync(key,require('node:crypto').randomBytes(32),{flag:'wx',mode:0o600});
+    options.phoneKey=fs.readFileSync(key);
+   }
+  }
   options.station={nodeId:d.nodeId,name:d.name};
   options.updates=require('./channel.cjs').watch(home);
  }
@@ -55,7 +62,7 @@ function start(createServer){
  server.listen(admin?38766:38765,'127.0.0.1',()=>console.log('Pocket listening on loopback'));
  process.once('SIGTERM',()=>{server.close();server.closeAllConnections()});
 }
-module.exports={setup,start,config,open};
+module.exports={setup,start,config,open,home};
 if(require.main===module){
  process.umask(0o077);
  const [mode,host,name,legacy]=process.argv.slice(2);

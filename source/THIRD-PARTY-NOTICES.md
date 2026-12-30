@@ -6,3 +6,4 @@ Windows x64 binaries match the SHA-256 values published in the official release 
 - web-push and dependencies: pinned package-lock.json; package-specific licenses retained in node_modules.
 - Codex Pocket is a separate local companion app; no OpenAI/Codex binaries or login credentials are distributed.
 - Linux x64 Node.js 24.19.0 is extracted from the pinned node-linux-x64 npm archive. @node-rs/argon2 2.2.2 (MIT) uses the locked native binary for each target. Linux cloudflared is installed separately.
+- Windows QR codes are generated locally with qrcode-generator 2.0.4 (MIT). Its license and the http_ece MIT notice are included in licenses/. jsQR 1.4.0 is a development-only decoder, excluded from both runtime archives.

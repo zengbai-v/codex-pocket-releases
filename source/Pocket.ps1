@@ -1,4 +1,4 @@
-﻿param([ValidateSet('node','admin','claim','invite','run','backup','rollback','enable','doctor','uninstall','hud')][string]$Action='doctor',[string]$Domain,[string]$Label,[string]$Legacy)
+﻿param([ValidateSet('node','admin','claim','invite','run','backup','rollback','enable','doctor','uninstall','hud')][string]$Action='doctor',[string]$Domain,[string]$Label,[string]$Legacy,[switch]$FromCenter)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $env:Path=(Join-Path $PSScriptRoot 'bin')+';'+$env:Path
@@ -18,10 +18,15 @@ function New-RunMutex {
 }
 function Start-PocketHud([switch]$Show){
  $script=Join-Path $PSScriptRoot 'PocketHud.ps1'
- if(!(Test-Path -LiteralPath $script)){throw '状态中心未包含在安装包中'}
- $args='-NoProfile -Sta -WindowStyle Hidden -File "'+$script+'" -ProfileRoot "'+$env:POCKET_HOME+'"'
- if($Show){$args+=' -Show'}
- Start-Process -FilePath powershell.exe -ArgumentList $args -WorkingDirectory $PSScriptRoot -WindowStyle Hidden|Out-Null
+ $launcher=Join-Path (Split-Path $PSScriptRoot -Parent) 'Pocket.exe'
+ if(Test-Path -LiteralPath $script){
+  $launcher='powershell.exe'
+  $args='-NoProfile -Sta -File "'+$script+'" -ProfileRoot "'+$env:POCKET_HOME+'"'
+  if($Show){$args+=' -Show'}
+ }elseif((Split-Path $PSScriptRoot -Leaf) -eq 'app' -and (Test-Path -LiteralPath $launcher -PathType Leaf)){
+  $args=if($Show){'--show'}else{'--background'}
+ }else{throw '找不到 Pocket 状态中心'}
+ Start-Process -FilePath $launcher -ArgumentList $args -WorkingDirectory $PSScriptRoot -WindowStyle Hidden|Out-Null
 }
 switch($Action){
  'hud'{Start-PocketHud -Show;break}
@@ -45,11 +50,13 @@ switch($Action){
    try{$owned=$gate.WaitOne(0)}catch [Threading.AbandonedMutexException]{$owned=$true}
    if(!$owned){Write-Output 'Pocket Workstation is already running for this profile.';exit 0}
    $hudSettings=Join-Path $env:POCKET_HOME 'hud-settings.json'
-   if(Test-Path -LiteralPath $hudSettings){try{$preferences=Get-Content -Raw -LiteralPath $hudSettings|ConvertFrom-Json;if($preferences.Enabled -is [bool] -and $preferences.Enabled){Start-PocketHud}}catch{Write-Warning '状态中心配置不可用，Pocket 仍将继续运行'}}
-   if(Test-Path -LiteralPath $token){
-    $tunnel=Start-Process -FilePath (Get-Command cloudflared.exe).Source -ArgumentList ('tunnel --no-autoupdate run --token-file "'+$token+'"') -WindowStyle Hidden -PassThru
+   if(!$FromCenter -and (Test-Path -LiteralPath $hudSettings)){try{$preferences=Get-Content -Raw -LiteralPath $hudSettings|ConvertFrom-Json;if($preferences.Enabled -is [bool] -and $preferences.Enabled){Start-PocketHud}}catch{Write-Warning '状态中心配置不可用，Pocket 仍将继续运行'}}
+   & $node server.cjs | ForEach-Object {
+    if($_ -ceq 'Pocket listening on loopback' -and !$tunnel -and (Test-Path -LiteralPath $token)){
+     $tunnel=Start-Process -FilePath (Join-Path $PSScriptRoot 'bin\cloudflared.exe') -ArgumentList ('tunnel --no-autoupdate run --token-file "'+$token+'"') -WindowStyle Hidden -PassThru
+    }
+    Write-Output $_
    }
-   & $node server.cjs
    $code=$LASTEXITCODE
   }finally{
    try{if($tunnel -and !$tunnel.HasExited){try{$tunnel.Kill()}catch{if(!$tunnel.HasExited){throw}};if(!$tunnel.WaitForExit(5000)){throw 'Own tunnel did not exit'}}}finally{if($owned){$gate.ReleaseMutex()};$gate.Dispose()}
