@@ -8,7 +8,7 @@ const read=f=>JSON.parse(fs.readFileSync(f,'utf8').replace(/^\uFEFF/,''));
 function config(d){
  const host=normalizeHost(d.host);
  if(!UUID.test(d.nodeId)||!['node','admin'].includes(d.role)||typeof d.name!=='string'||!d.name.trim()||d.name.length>48)throw Error('Invalid node configuration');
- if(d.historyRoots!==undefined&&(!Array.isArray(d.historyRoots)||d.historyRoots.some(p=>typeof p!=='string'||!path.isAbsolute(p)||!fs.statSync(p).isDirectory())))throw Error('Invalid authorized workspace');
+ if(d.historyRoots!==undefined&&(!Array.isArray(d.historyRoots)||d.historyRoots.some(p=>typeof p!=='string'||!path.isAbsolute(p))))throw Error('Invalid authorized workspace');
  if(d.access){
   const a=normalize(d.access);
   if(a.host!==host)throw Error('Access hostname mismatch');
@@ -16,8 +16,8 @@ function config(d){
  }
  return d;
 }
-function setup(host,name,role='node',legacy){
- const d={host,name,role,nodeId:crypto.randomUUID()};
+function setup(host,name,role='node',legacy,historyRoots){
+ const d={host,name,role,nodeId:crypto.randomUUID(),...(role==="node"&&Array.isArray(historyRoots)?{historyRoots}:{})};
  if(legacy){
   const old=read(legacy);
   if(old.baseline==='2.4.4'){
@@ -46,7 +46,7 @@ function start(createServer){
  const options={host:d.host,origin:'https://'+d.host,auth,verify,receiptDir:path.join(home,'data'),newChatCwd:work,pushEnabled:!admin};
  if(admin)options.admin=require('./control.cjs').control(auth.db,home,undefined,d.host);
  else {
-  options.historyRoots=d.historyRoots;
+  options.historyRoots=(d.historyRoots||[]).filter(p=>{try{return fs.statSync(p).isDirectory()}catch{return false}});
   if(process.platform==='win32'){
    options.hudHome=home;
    if(!d.access){
@@ -94,6 +94,7 @@ if(require.main===module){
   }
   if(!process.stdout.isTTY)throw Error('Interactive terminal required');
   let d;
+  let historyRoots=[];if(["node","claim"].includes(mode)&&process.env.POCKET_HISTORY!=="none"){const rpc=await new (require("./rpc.cjs").Rpc)().init();try{historyRoots=await require("./history-roots.cjs").discoverHistoryRoots(rpc,path.join(home,"work"));console.log("Authorizing "+historyRoots.length+" existing local Codex workspaces; set POCKET_HISTORY=none before setup to exclude history.")}finally{rpc.close()}}
   if(mode==='claim'){
    const domain=normalizeHost(host);
    const code=fs.readFileSync(0,'utf8').trim();
@@ -102,11 +103,11 @@ if(require.main===module){
    if(!r.ok)throw Error('Invitation unavailable');
    const result=await r.json();
    if(typeof result.token!=='string'||!result.token)throw Error('Missing tunnel token');
-   d=setup(result.host,name);
+   d=setup(result.host,name,"node",undefined,historyRoots);
    fs.writeFileSync(path.join(home,'channel.json'),JSON.stringify({domain,feed:result.feed}),{mode:0o600,flag:'wx'});
    fs.writeFileSync(path.join(home,'tunnel.token'),result.token,{mode:0o600,flag:'wx'});
   }else if(mode==='invite')d=config(read(file));
-  else if(['admin','node'].includes(mode))d=setup(host,name,mode,legacy);
+  else if(['admin','node'].includes(mode))d=setup(host,name,mode,legacy,historyRoots);
   else throw Error('Expected node, admin, claim, check or invite');
   console.log('One-time setup code (10 minutes):',open(d).invite());
  })().catch(()=>{console.error('Setup failed. Check domain, existing configuration and invitation.');process.exitCode=1});

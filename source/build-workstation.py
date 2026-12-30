@@ -3,7 +3,7 @@ from pathlib import Path
 import argparse, os, base64, hashlib, io, json, shutil, subprocess, tarfile, urllib.request, zipfile
 
 parser=argparse.ArgumentParser()
-parser.add_argument('--candidate',choices=['rc.1','rc.2','rc.3','rc.4','rc.5','rc.6','rc.7','rc.8','rc.9','rc.10','rc.11','rc.12','rc.13'],default=None)
+parser.add_argument('--candidate',choices=['rc.1','rc.2','rc.3','rc.4','rc.5','rc.6','rc.7','rc.8','rc.9','rc.10','rc.11','rc.12','rc.13','rc.14'],default=None)
 parser.add_argument('--portal',metavar='ADMIN_HOST',help='Public application portal')
 parser.add_argument('--zone',help='Public suffix for the subdomain preview')
 args=parser.parse_args()
@@ -15,7 +15,7 @@ if args.candidate: version+='-'+args.candidate
 out=Path('output/packages')/version
 out.mkdir(parents=True,exist_ok=True)
 lock=json.loads(Path('package-lock.json').read_text())['packages']
-common='jobs.cjs server.cjs config.cjs rpc.cjs exports.cjs access.cjs push.cjs auth.cjs control.cjs applications.cjs channel.cjs metrics.cjs station.cjs release.cjs trust.pem licenses/Node-LICENSE.txt licenses/http_ece-LICENSE.txt'.split()
+common='jobs.cjs server.cjs config.cjs rpc.cjs exports.cjs access.cjs push.cjs auth.cjs control.cjs applications.cjs history-roots.cjs channel.cjs metrics.cjs station.cjs release.cjs trust.pem licenses/Node-LICENSE.txt licenses/http_ece-LICENSE.txt'.split()
 common+=['web/'+x for x in 'app.js submission-journal.js jobs.js app.webmanifest apple-touch-icon.png console.html console.js icon-192.png icon-512.png index.html login.html login.js recovery.js station.css station.js style.css sw.js'.split()]
 
 def verified(p,expected):
@@ -43,10 +43,10 @@ def desktop():
     exe=out/'Pocket.exe'
     subprocess.run([str(csc),'/nologo','/target:winexe','/optimize+','/codepage:65001',
         '/win32icon:icons/status-taskbar.ico','/out:'+str(exe),'/r:System.Security.dll','/r:System.Web.Extensions.dll',
-        'PocketDesktop.cs','PocketHud.cs','PocketPhone.cs','PocketAws.cs','PocketIcons.cs'],check=True)
+        'PocketDesktop.cs','PocketHud.cs','PocketPhone.cs','PocketAws.cs','PocketIcons.cs','PocketUpdateChecker.cs','GuideCodeCache.cs'],check=True)
     return exe.read_bytes()
 
-windows=['Pocket.ps1','phone.cjs','hud-normalize.cjs','hud-publisher.cjs',
+windows=['Pocket.ps1','public-update.cjs','phone.cjs','hud-normalize.cjs','hud-publisher.cjs',
          'licenses/cloudflared-LICENSE.txt','licenses/qrcode-generator-LICENSE.txt']
 for platform in ['win32','linux']:
     win=platform=='win32'

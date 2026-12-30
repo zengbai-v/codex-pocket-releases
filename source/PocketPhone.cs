@@ -13,7 +13,7 @@ using System.Windows.Forms;
 namespace PocketHud {
  internal sealed class ConnectionRequest {
   public string portal{get;set;} public string zone{get;set;}
-  public string prefix{get;set;} public string receipt{get;set;}
+  public string prefix{get;set;} public string receipt{get;set;} public bool includeHistory{get;set;}
   public static ConnectionRequest Preset(){
    var path=Path.Combine(PhoneStatus.AppRoot??"","portal.json");
    if(File.Exists(path))return new JavaScriptSerializer().Deserialize<ConnectionRequest>(File.ReadAllText(path));
@@ -40,9 +40,9 @@ namespace PocketHud {
   public static string AppRoot;
   public string state{get;set;} public string error{get;set;} public string codex{get;set;}
   public bool configured{get;set;} public bool first{get;set;} public bool launch{get;set;}
-  public string url{get;set;} public string[] qr{get;set;} public string code{get;set;}
+  public string url{get;set;} public string[] qr{get;set;} public string code{get;set;} public string nodeId{get;set;} public double codeExpires{get;set;}
   public bool discard{get;set;} public bool pending{get;set;} public string host{get;set;}
-  public static PhoneStatus Read(string home,string action,string mode="",string address="",string credential="",ConnectionRequest create=null){
+  public static PhoneStatus Read(string home,string action,string mode="",string address="",string credential="",ConnectionRequest create=null,bool includeHistory=false){
    var app=AppRoot;
    var ps=new ProcessStartInfo(Path.Combine(app,"bin","node.exe"),"--no-warnings phone.cjs"){
     WorkingDirectory=app,CreateNoWindow=true,UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true
@@ -52,7 +52,7 @@ namespace PocketHud {
    var file=Path.Combine(home,"application.dpapi");
    try{
     var application=ConnectionRequest.Load(file,create);
-    var payload=json.Serialize(new{action,mode,address,credential,application,approved=action=="connect"||action=="apply"});
+    var payload=json.Serialize(new{action,mode,address,credential,application,includeHistory,approved=action=="connect"||action=="apply"});
     using(var p=Process.Start(ps)){
      var output=p.StandardOutput.ReadToEndAsync();var error=p.StandardError.ReadToEndAsync();
      var data=Encoding.UTF8.GetBytes(payload);
@@ -65,6 +65,7 @@ namespace PocketHud {
       reply.pending=!reply.discard&&!reply.configured;
       reply.host=application.prefix+"."+application.zone;
      }
+     if(reply.state=="ready"){if(!reply.first)GuideCodeCache.Clear(home);else if(reply.code!=null)GuideCodeCache.Save(home,reply.nodeId,reply.code,reply.codeExpires);else{double expiry;string cached=GuideCodeCache.Load(home,reply.nodeId,out expiry);if(expiry==reply.codeExpires)reply.code=cached;}}
      if(!reply.launch||action=="wait")return reply;
      // Start from the desktop, not a short-lived console whose exit also closes PowerShell.
      var runner=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"),
@@ -92,12 +93,12 @@ namespace PocketHud {
   }
  }
  public partial class SettingsForm {
-  string phoneHome,verifiedUrl;bool selfHost,checking,committing;
+  string phoneHome,verifiedUrl;bool selfHost,checking,committing,autoGuideRequested;
   Panel phonePage,phoneSide;
   TableLayoutPanel setupBox,connectedBox,applyBox,advancedBox,waitingBox;
   TextBox prefixInput,portalInput,zoneInput;
   Label previewHost,consent,waitingHost,waitingText;
-  Button apply,cancelRequest;
+  Button apply,cancelRequest;CheckBox historyChoice;
   readonly Timer poll=new Timer{Interval=15000};
   Label phoneState,phoneHint,accessHint,addressLabel,secretLabel,serverText,sideHint,firstCode;
   TextBox hostInput,credentialInput;
@@ -143,6 +144,7 @@ namespace PocketHud {
    Span(applyBox,PhoneLabel(prefixInput.AccessibleName),26);Span(applyBox,prefixInput,35);
    previewHost=PhoneLabel("");Span(applyBox,previewHost,42);
    consent=PhoneLabel("");Span(applyBox,consent,62);
+    historyChoice=new CloudSwitch{Text="授权本人已有 Codex 会话",AccessibleName="授权本人已有 Codex 会话",Caption="授权本人已有 Codex 会话（可取消）",Checked=true,Dock=DockStyle.Fill};Span(applyBox,historyChoice,34);
    apply=PhoneButton("申请连接",()=>CheckPhone("apply"));
    AddPair(applyBox,PhoneButton("高级设置",()=>ShowBox(advancedBox)),apply,44);
    foreach(var field in new[]{portalInput,zoneInput}){
@@ -159,7 +161,7 @@ namespace PocketHud {
    serverText=PhoneLabel("");Span(connectedBox,serverText,60);
    copyUrl=PhoneButton("复制地址",CopyAddress);
    openUrl=PhoneButton("在浏览器打开",OpenAddress);AddPair(connectedBox,copyUrl,openUrl,40);
-   issue=PhoneButton("生成首次设置引导码",()=>CheckPhone("invite"));Span(connectedBox,issue,42);
+   issue=PhoneButton("刷新引导码",()=>CheckPhone("invite"));Span(connectedBox,issue,42);
    firstCode=PhoneLabel("",true);Span(connectedBox,firstCode,62);
    expiry.Tick+=(o,e)=>ClearCode();
    refreshPhone=Btn("重新检测",110);
@@ -227,7 +229,7 @@ namespace PocketHud {
    PhonePalette();
   }
   void PhonePalette(){
-   if(claimMode==null)return;
+   if(claimMode==null)return;if(historyChoice is CloudSwitch)((CloudSwitch)historyChoice).SetPalette(Bg,Track,Muted,Accent,Ink);
    foreach(var b in new[]{claimMode,selfMode,connect,apply}){
     bool selected=b==connect||b==apply?b.Enabled:(selfHost?b==selfMode:b==claimMode);
     b.BackColor=selected?Accent:Surface;b.ForeColor=selected?Bg:Ink;
@@ -238,7 +240,7 @@ namespace PocketHud {
    if(!System.Text.RegularExpressions.Regex.IsMatch(hostInput.Text.Trim(),@"^(?:https://)?[A-Za-z0-9.-]+/?$",System.Text.RegularExpressions.RegexOptions.IgnoreCase)){
     phoneHint.Text="请填写管理站或节点域名，不要包含凭据、路径或参数。";return;
    }
-   string what=selfHost?"使用已获授权的专用 Tunnel，让手机通过此域名访问本机。":"将一次性邀请发送给此管理站，并启动其分配的专用 Tunnel。";
+   string what=(historyChoice.Checked?"将授权本人已有 Codex 会话。\n":"仅授权 Pocket 新建会话。\n")+(selfHost?"使用已获授权的专用 Tunnel，让手机通过此域名访问本机。":"将一次性邀请发送给此管理站，并启动其分配的专用 Tunnel。");
    if(MessageBox.Show(this,what+"\n\n"+hostInput.Text.Trim()+"\n\n仅开放 Pocket 登录页，工作区需登录后访问。继续吗？","确认手机连接",MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.OK)return;
    CheckPhone("connect");
   }
@@ -256,16 +258,16 @@ namespace PocketHud {
    if(checking||phoneHome==null)return;
    poll.Stop();
    checking=true;committing=action=="connect"||action=="invite"||action=="start"||action=="apply"||action=="cancel"||File.Exists(Path.Combine(phoneHome,"application.dpapi"));
-   var create=action=="apply"?new ConnectionRequest{portal=DomainText(portalInput),zone=DomainText(zoneInput),prefix=prefixInput.Text.Trim().ToLowerInvariant()}:null;
+   var create=action=="apply"?new ConnectionRequest{portal=DomainText(portalInput),zone=DomainText(zoneInput),prefix=prefixInput.Text.Trim().ToLowerInvariant(),includeHistory=historyChoice.Checked}:null;
    string address=hostInput.Text,credential=action=="connect"?credentialInput.Text:"",mode=selfHost?"self":"claim";
    if(committing)credentialInput.Clear();
    refreshPhone.Enabled=setupBox.Enabled=connectedBox.Enabled=applyBox.Enabled=advancedBox.Enabled=waitingBox.Enabled=false;
    tabs.Enabled=!committing;
-   ClearCode();HideAddress();
+   if(action!="poll"){ClearCode();HideAddress();}
    if(action!="poll"){
     phoneState.Text=action=="apply"?"正在提交申请…":committing?"设置中…":"正在检测…";phoneHint.Text="正在核对本机服务、Codex 和受保护的访问地址。";
    }
-   var result=await Task.Run(()=>PhoneStatus.Read(phoneHome,action,mode,address,credential,create));
+   bool includeHistory=historyChoice.Checked;var result=await Task.Run(()=>PhoneStatus.Read(phoneHome,action,mode,address,credential,create,includeHistory));
    if(IsDisposed||Disposing)return;
    checking=committing=false;refreshPhone.Enabled=setupBox.Enabled=connectedBox.Enabled=applyBox.Enabled=advancedBox.Enabled=waitingBox.Enabled=tabs.Enabled=true;
    DisplayPhone(result);
@@ -310,10 +312,13 @@ namespace PocketHud {
     qrBox.Image=RenderQR(r.qr,Math.Min(qrBox.ClientSize.Width,qrBox.ClientSize.Height));qrBox.Visible=true;
     sideHint.Text=r.first?"扫描后点「首次设置」。在电脑上生成引导码，由本人设置用户名和密码。":"用手机相机扫码，输入此节点的账户和密码。二维码仅包含网址。";
     issue.Visible=r.first;
-    if(r.code!=null&&tabs.SelectedIndex==4){firstCode.Text="引导码  "+r.code+"    ·    10 分钟内有效";expiry.Start();}
+     if(r.first&&r.code==null&&!autoGuideRequested&&tabs.SelectedIndex==4){autoGuideRequested=true;BeginInvoke((Action)(()=>{if(!IsDisposed&&tabs.SelectedIndex==4)CheckPhone("invite");}));}
+    if(r.code!=null&&tabs.SelectedIndex==4){autoGuideRequested=true;firstCode.Text="引导码  "+r.code+"    ·    10 分钟内有效";expiry.Interval=Math.Max(1,(int)Math.Min(600000,Math.Max(1,r.codeExpires-GuideCodeCache.Now)));expiry.Start();}
    }
-   switch(r.error){
-    case "prefix":phoneHint.Text="前缀不可用或后缀不匹配，请换一个前缀或核对高级设置。";break;
+   if(tabs.SelectedIndex==4&&r.configured&&(!ready||r.first))poll.Start();
+    switch(r.error){
+    case "history":phoneHint.Text="无法读取当前 Codex 工作区，请重新检查登录状态。";break;
+     case "prefix":phoneHint.Text="前缀不可用或后缀不匹配，请换一个前缀或核对高级设置。";break;
     case "limited":phoneHint.Text="请求过多，稍后将自动核对申请状态。";break;
     case "interrupted":phoneHint.Text="暂时无法确认申请进度，恢复连接后将自动查询。";break;
     case "receipt":phoneHint.Text="无法读取本机申请。请用原 Windows 用户打开并检查目录权限。";break;

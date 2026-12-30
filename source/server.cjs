@@ -2,7 +2,7 @@
 const os=require('node:os');const http=require('node:http');const fs=require('node:fs');const path=require('node:path');const crypto=require('node:crypto');const {execFile}=require('node:child_process');
 const {Rpc}=require('./rpc.cjs');const {listExports,download}=require('./exports.cjs');const {makeVerifier,HOST,ORIGIN}=require('./access.cjs');
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const allowed=t=>t&&UUID.test(t.id)&&!t.ephemeral&&!t.parentThreadId&&!t.attachedToThreadId&&!t.agentRole&&(!t.threadSource||t.threadSource==='user')&&['appServer','cli','vscode'].includes(t.source);
+const {isEligibleThread:allowed}=require('./history-roots.cjs');
 const trim=(s,n=240)=>typeof s==='string'?s.slice(0,n):'';
 class HttpError extends Error{constructor(status,message){super(message);this.status=status}}
 let clientPromise;async function getClient(){if(!clientPromise)clientPromise=new Rpc().init().catch(e=>{clientPromise=null;throw e});const client=await clientPromise;if(client.closed){clientPromise=null;return getClient()}return client}
@@ -10,7 +10,7 @@ function info(t){return{id:t.id,title:trim(t.name||t.preview||'未命名会话')
 function msgs(turns){return turns.flatMap(t=>(t.items||[]).flatMap(i=>i.type==='userMessage'?[{id:i.id,role:'user',text:(i.content||[]).map(x=>x.type==='text'?x.text.split('\n\nAttached local files (user-provided;')[0]:'[附件]').join('\n'),clientId:i.clientId||null}]:i.type==='agentMessage'?[{id:i.id,role:'assistant',text:trim(i.text,200000)}]:[]))}
 function json(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(value))}
 async function body(req,limit=65536){if(!String(req.headers['content-type']||'').startsWith('application/json'))throw new HttpError(415,'仅支持 JSON');req.setEncoding('utf8');let s='';for await(const c of req){s+=c;if(Buffer.byteLength(s)>limit)throw new HttpError(413,'消息过长')}try{return JSON.parse(s)}catch{throw new HttpError(400,'无效请求')}}
-function scoped(t,root){return allowed(t)&&(!root||t.cwd&&path.isAbsolute(t.cwd)&&[root].flat().includes(path.resolve(t.cwd)))}
+function scoped(t,root){const key=p=>process.platform==="win32"?path.resolve(p).toLowerCase():path.resolve(p);return allowed(t)&&(!root||t.cwd&&path.isAbsolute(t.cwd)&&[root].flat().some(r=>key(r)===key(t.cwd)))}
 async function list(rpc,cursor,search,root){const x=await rpc.request('thread/list',{currentAccountOnly:true,...(root?{cwd:root}:{}),limit:40,sortKey:'updated_at',sourceKinds:['appServer','cli','vscode'],archived:false,...(cursor?{cursor}:{}),...(search?{searchTerm:search}:{})});return{threads:x.data.filter(t=>scoped(t,root)).map(info),nextCursor:x.nextCursor}}
 async function permitted(rpc,id,root){if(!UUID.test(id))throw new HttpError(400,'Invalid conversation ID');const x=await rpc.request('thread/list',{currentAccountOnly:true,includedThreadIds:[id],limit:1,sourceKinds:['appServer','cli','vscode']});const t=x.data.find(t=>t.id===id&&scoped(t,root));if(!t)throw new HttpError(404,'会话不可访问');return root?path.resolve(t.cwd):t.cwd}
 async function detail(rpc,id,cursor,alreadyAllowed=false,root){if(!alreadyAllowed)await permitted(rpc,id,root);const meta=await rpc.request('thread/read',{threadId:id,includeTurns:false});
@@ -256,10 +256,10 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
     }
     if(req.method!=='GET'&&req.headers.origin!==origin)throw new HttpError(403,'来源不匹配');
     const file=name=>{
-     res.setHeader('Content-Type',({'html':'text/html','css':'text/css','js':'text/javascript'})[name.split('.').pop()]+'; charset=utf-8');
+     res.setHeader('Content-Type',({'html':'text/html; charset=utf-8','css':'text/css; charset=utf-8','js':'text/javascript; charset=utf-8','png':'image/png','webmanifest':'application/manifest+json'})[name.split('.').pop()]);
      res.end(fs.readFileSync(path.join(__dirname,'web',name)));
     };
-    if(req.method==='GET'&&['/login.js','/recovery.js','/style.css','/station.css'].includes(route))return file(route.slice(1));
+    if(req.method==='GET'&&['/login.js','/recovery.js','/style.css','/station.css','/apple-touch-icon.png','/icon-192.png','/icon-512.png','/app.webmanifest'].includes(route))return file(route.slice(1));
     if(route.startsWith('/auth/'))return json(res,200,await auth.handle(req,res,route.slice(6),req.method==='POST'?await body(req):null));
     if(!auth.session(req)){
      // A fresh proof on a denied request binds the HTTPS route to this local profile.
@@ -291,7 +291,7 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
      const {jobId}=await body(req);await queue.cancel(jobId);return json(res,200,{});
     }
     if(req.method==='GET'&&route==='/station.js')return file('station.js');
-    if(req.method==='GET'&&route==='/api/node')return json(res,200,{...station,workspaceCount:roots.length,build:'3.5.0-rc.13',version:require('./package.json').version,platform:process.platform,update:updates?.latest});
+    if(req.method==='GET'&&route==='/api/node')return json(res,200,{...station,workspaceCount:roots.length,build:'3.5.0-rc.14',version:require('./package.json').version,platform:process.platform,update:updates?.latest});
     if(req.method==='GET'&&route==='/api/metrics')return json(res,200,{...await sample(),nodeId:station.nodeId,running:running()});
    }
    if(req.method==='GET'&&['/','/submission-journal.js','/app.js','/style.css','/app.webmanifest','/sw.js','/icon-192.png','/icon-512.png','/apple-touch-icon.png'].includes(route)){let file=route==='/'?'index.html':route.slice(1);let type={'index.html':'text/html; charset=utf-8','app.js':'text/javascript; charset=utf-8','submission-journal.js':'text/javascript; charset=utf-8','sw.js':'text/javascript; charset=utf-8','style.css':'text/css; charset=utf-8','app.webmanifest':'application/manifest+json'}[file]||'image/png';res.writeHead(200,{'Content-Type':type});res.end(fs.readFileSync(path.join(__dirname,'web',file)));return}

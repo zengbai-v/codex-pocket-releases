@@ -16,7 +16,7 @@ namespace PocketHud {
  public sealed class Settings {
   public bool Enabled {get;set;} public bool Hidden {get;set;} public bool Collapsed {get;set;}
   public bool Topmost {get;set;} public bool Alerts {get;set;} public bool LightTheme {get;set;}
-  public bool WindowsNotifications {get;set;} public bool RepeatAlerts {get;set;}
+  public bool WindowsNotifications {get;set;} public bool RepeatAlerts {get;set;} public bool AutoUpdate {get;set;}
   public int AlertCooldownMinutes {get;set;} public int AlertMuteMinutes {get;set;} public double AlertMutedUntil {get;set;} public int RefreshSeconds {get;set;}
   public int CpuThreshold {get;set;} public int MemoryThreshold {get;set;} public int DiskThreshold {get;set;}
   public int AwsThreshold {get;set;} public string AwsSnapshot {get;set;}
@@ -25,7 +25,7 @@ namespace PocketHud {
   public string AwsTerminal {get;set;} public string AwsBuddy {get;set;}
   public string[] Order {get;set;} public string[] Pinned {get;set;}
   public int X {get;set;} public int Y {get;set;}
-  public Settings(){Enabled=true;Collapsed=true;Topmost=true;Alerts=true;WindowsNotifications=true;RepeatAlerts=false;AlertCooldownMinutes=30;AlertMuteMinutes=60;AlertMutedUntil=0;RefreshSeconds=10;CpuThreshold=90;MemoryThreshold=90;DiskThreshold=90;AwsThreshold=90;AwsCpuThreshold=90;AwsMemoryThreshold=90;AwsDiskThreshold=90;AwsSwapThreshold=90;AwsRefreshSeconds=120;AwsSnapshot="";AwsProfile="";AwsRegion="";AwsInstance="";AwsTerminal="";AwsBuddy="";Pinned=new[]{"quota","quota_week","agent","pocket","codex_running","codex_waiting","cpu","memory","disk"};Order=Pinned.Concat(Tiles.Keys.Except(Pinned)).ToArray();X=int.MinValue;Y=int.MinValue;}
+  public Settings(){Enabled=true;AutoUpdate=true;Collapsed=true;Topmost=true;Alerts=true;WindowsNotifications=true;RepeatAlerts=false;AlertCooldownMinutes=30;AlertMuteMinutes=60;AlertMutedUntil=0;RefreshSeconds=10;CpuThreshold=90;MemoryThreshold=90;DiskThreshold=90;AwsThreshold=90;AwsCpuThreshold=90;AwsMemoryThreshold=90;AwsDiskThreshold=90;AwsSwapThreshold=90;AwsRefreshSeconds=120;AwsSnapshot="";AwsProfile="";AwsRegion="";AwsInstance="";AwsTerminal="";AwsBuddy="";Pinned=new[]{"quota","quota_week","agent","pocket","codex_running","codex_waiting","cpu","memory","disk"};Order=Pinned.Concat(Tiles.Keys.Except(Pinned)).ToArray();X=int.MinValue;Y=int.MinValue;}
   public void Normalize(){
    RefreshSeconds=Math.Max(5,Math.Min(3600,RefreshSeconds));
    AlertCooldownMinutes=Math.Max(1,Math.Min(1440,AlertCooldownMinutes));AlertMuteMinutes=Math.Max(1,Math.Min(1440,AlertMuteMinutes));if(Double.IsNaN(AlertMutedUntil)||Double.IsInfinity(AlertMutedUntil)||AlertMutedUntil<0||AlertMutedUntil>253402300799999d)AlertMutedUntil=0;
@@ -257,7 +257,7 @@ namespace PocketHud {
    hover.Tick+=(o,e)=>{if(!Visible||dragging||!Enabled)return;var p=Cursor.Position;HoverAt(Bounds.Contains(p)||(pane.Visible&&pane.Bounds.Contains(p)),clock.ElapsedMilliseconds);};
    motion.Tick+=(o,e)=>Animate();
    var menu=new ContextMenuStrip();menu.Items.Add("显示 / 隐藏",null,(o,e)=>Toggle());menu.Items.Add("展开 / 收起",null,(o,e)=>ToggleExpanded());menu.Items.Add("立即刷新",null,(o,e)=>RefreshData(true));menu.Items.Add("编辑固定指标",null,(o,e)=>EditSettings());menu.Items.Add("云服务器设置…",null,(o,e)=>EditAws());menu.Items.Add("通知与告警…",null,(o,e)=>EditSettings(3));var pauseItem=menu.Items.Add("暂时静音告警",null,(o,e)=>{settings.AlertMutedUntil=Store.Epoch()+settings.AlertMuteMinutes*60000.0;Save();});var resumeItem=menu.Items.Add("恢复告警",null,(o,e)=>{settings.AlertMutedUntil=0;Save();CheckAlerts();});var terminalItem=menu.Items.Add("打开云服务器终端",null,(o,e)=>OpenAwsShortcut(settings.AwsTerminal,"Connect-Cloud-Terminal.cmd"));var buddyItem=menu.Items.Add("打开云端 WorkBuddy",null,(o,e)=>OpenAwsShortcut(settings.AwsBuddy,"Open-Cloud-WorkBuddy.cmd"));var loginItem=menu.Items.Add("重新授权 AWS（CLI）",null,(o,e)=>OpenAwsLogin());menu.Opening+=(o,e)=>{pauseItem.Text="静音告警 "+settings.AlertMuteMinutes+" 分钟";pauseItem.Enabled=settings.Alerts;resumeItem.Enabled=settings.AlertMutedUntil>Store.Epoch();terminalItem.Visible=buddyItem.Visible=loginItem.Visible=settings.AwsMonitoringEnabled();terminalItem.Enabled=SettingsForm.ValidShortcut(settings.AwsTerminal,"Connect-Cloud-Terminal.cmd");buddyItem.Enabled=SettingsForm.ValidShortcut(settings.AwsBuddy,"Open-Cloud-WorkBuddy.cmd");loginItem.Enabled=new AwsConfig(settings.AwsProfile,settings.AwsRegion,settings.AwsInstance).Valid();};menu.Items.Add("退出状态中心（不停止 Pocket）",null,(o,e)=>{settings.Enabled=false;Save();quitting=true;Close();});
-   tray=new NotifyIcon{Icon=PocketIcons.Tray,Text="Pocket 状态中心",Visible=!test,ContextMenuStrip=menu};tray.DoubleClick+=(o,e)=>Toggle();timer=new System.Windows.Forms.Timer{Interval=5000};timer.Tick+=(o,e)=>RefreshData();
+   tray=new NotifyIcon{Icon=PocketIcons.Tray,Text="Pocket 状态中心",Visible=!test,ContextMenuStrip=menu};tray.DoubleClick+=(o,e)=>Toggle();InitializeUpdates(home,menu);timer=new System.Windows.Forms.Timer{Interval=5000};timer.Tick+=(o,e)=>RefreshData();
    ContextMenuStrip=menu;
    FormClosing+=(o,e)=>{if(!quitting&&!test&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;HideHud();}else{timer.Stop();hover.Stop();motion.Stop();sampler.DisableActive(settings);tray.Visible=false;}};
    Shown+=(o,e)=>{Rebuild();RenderNow(false);RefreshData();if(settings.Hidden&&!test)Hide();else Reveal(!settings.Collapsed,false);if(!test){timer.Start();hover.Start();}};
@@ -594,13 +594,13 @@ namespace PocketHud {
   public void RefreshData(bool force=false){if(busy){if(force){pending=true;generation++;}return;}busy=true;var copy=settings.Copy();int version=generation;ThreadPool.QueueUserWorkItem(_=>{try{var snapshot=sample(copy,force);Post(()=>{if(version==generation){ApplyValues(snapshot);CheckAlerts();Notice("更新 "+DateTime.Now.ToString("HH:mm:ss"));}Complete();});}catch(Exception){Post(()=>{if(version==generation){ApplyValues(new Dictionary<string,Metric>());Notice("采样失败");}Complete();});}});}
   void Complete(){busy=false;if(pending){pending=false;RefreshData(true);}}
   void Post(Action action){if(!IsDisposed&&IsHandleCreated)try{BeginInvoke(action);}catch(InvalidOperationException){} }
-  void CheckAlerts(){if(test)return;var due=alertGate.Due(settings,values,Store.Epoch());if(due.Length>0)tray.ShowBalloonTip(5000,"Pocket 状态中心告警",String.Join("、",due.Select(Tiles.Name)),ToolTipIcon.Warning);}
+  void CheckAlerts(){if(test)return;var due=alertGate.Due(settings,values,Store.Epoch());if(due.Length>0){lastUpdateTag=null;tray.ShowBalloonTip(5000,"Pocket 状态中心告警",String.Join("、",due.Select(Tiles.Name)),ToolTipIcon.Warning);}}
   void SettingsChanged(){generation++;sampler.DisableActive(settings);if(!settings.AwsMonitoringEnabled())values=values.Where(x=>!x.Key.StartsWith("aws_")).ToDictionary(x=>x.Key,x=>x.Value);Save();Rebuild();RefreshData(true);}
   void EditAws(){EditSettings(2);}
   void OpenAwsShortcut(string file,string expected){if(!SettingsForm.ValidShortcut(file,expected)){MessageBox.Show(this,"未配置有效的本地授权快捷方式");return;}if(MessageBox.Show(this,"打开已配置的本地快捷方式，可能建立远程连接。","Pocket AWS",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(file){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(file)});}
   void OpenAwsLogin(){var c=new AwsConfig(settings.AwsProfile,settings.AwsRegion,settings.AwsInstance);string exe=CliAwsRunner.Executable();if(!c.Valid()||exe==null){MessageBox.Show(this,"请先配置且安装 AWS CLI");return;}if(MessageBox.Show(this,"使用官方 AWS CLI 重新授权当前配置，将打开登录流程。","Pocket AWS",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe,"sso login --profile "+CliAwsRunner.Quote(c.Profile)){UseShellExecute=true});}
   public void EditSettings(){EditSettings(0);}
-  public void EditSettings(int tab){bool old=settings.LightTheme;using(var panel=new SettingsForm(settings,tab,PreviewTheme,Path.GetDirectoryName(config))){if(panel.ShowDialog(this)==DialogResult.OK){settings.Normalize();TopMost=settings.Topmost;PreviewTheme(settings.LightTheme);SettingsChanged();}else PreviewTheme(old);}}
+  public void EditSettings(int tab){bool old=settings.LightTheme;using(var panel=new SettingsForm(settings,tab,PreviewTheme,Path.GetDirectoryName(config),owner=>CheckVersion(owner,true))){if(panel.ShowDialog(this)==DialogResult.OK){settings.Normalize();TopMost=settings.Topmost;PreviewTheme(settings.LightTheme);SettingsChanged();}else PreviewTheme(old);}}
  }
  public sealed partial class DragOrderList:ListBox {
   const string DragFormat="PocketHud.PinnedTile";int downIndex=-1,insert=-1;Point mouseDown;bool dragging;
@@ -640,14 +640,15 @@ namespace PocketHud {
   readonly Settings settings;readonly DragOrderList order;readonly Dictionary<string,CheckBox> tiles=new Dictionary<string,CheckBox>();
   readonly NumericUpDown refresh,cpu,mem,disk,awsInterval,awsCpu,awsMem,awsDisk,awsSwap,alertCooldown,alertMute;
   readonly TextBox profile,region,instance,terminal,buddy;
-  readonly CheckBox top,alerts,windowsAlerts,repeatAlerts;readonly Button okButton;readonly Label muteHint;double muteUntil;
+  readonly CheckBox top,alerts,windowsAlerts,repeatAlerts,autoUpdate;readonly Button okButton;readonly Label muteHint;double muteUntil;
   readonly TabStrip tabs;readonly CloudSwitch cloudSwitch;readonly Label cloudHint;readonly Button themeLight,themeDark;
   readonly TableLayoutPanel cloudOptions;
   bool updatingGate;readonly string[] awsKeys=Tiles.Keys.Where(k=>k.StartsWith("aws_")).ToArray();
   [DllImport("dwmapi.dll")]static extern int DwmSetWindowAttribute(IntPtr handle,int attr,ref int value,int size);
   protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);CaptionPalette();}
   void CaptionPalette(){if(!IsHandleCreated)return;int dark=light?0:1;try{DwmSetWindowAttribute(Handle,20,ref dark,4);}catch(DllNotFoundException){}catch(EntryPointNotFoundException){}}
-  public SettingsForm(Settings s,int selectedTab=0,Action<bool> preview=null,string home=null){
+  public SettingsForm(Settings s,int selectedTab=0,Action<bool> preview=null,string home=null):this(s,selectedTab,preview,home,null){}
+  public SettingsForm(Settings s,int selectedTab,Action<bool> preview,string home,Action<IWin32Window> checkUpdate){
    settings=s;this.preview=preview;Palette(s.LightTheme);PocketIcons.Apply(this);Text="Pocket 状态中心设置";StartPosition=FormStartPosition.CenterParent;BackColor=Bg;ForeColor=Ink;
    AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;ClientSize=new Size(744,564);MinimumSize=new Size(700,570);FormBorderStyle=FormBorderStyle.Sizable;MaximizeBox=false;MinimizeBox=false;
    Font=new Font("Microsoft YaHei UI",9);
@@ -675,6 +676,7 @@ namespace PocketHud {
    refresh=Number(computer,"刷新间隔（秒）",s.RefreshSeconds,5,3600);cpu=Number(computer,"CPU 阈值 %",s.CpuThreshold,1,100);mem=Number(computer,"内存阈值 %",s.MemoryThreshold,1,100);disk=Number(computer,"系统盘阈值 %",s.DiskThreshold,1,100);
    Section(agent,"Codex 与 Pocket","只显示已授权工作区的真实额度、任务和连接状态。");
    AddTiles(agent,new[]{"quota","quota_week","agent","codex_running","codex_waiting","pocket"},s);
+    autoUpdate=AlertSwitch(agent,"自动检查并提醒更新",s.AutoUpdate);var updateButton=Btn("检查更新",120);updateButton.Dock=DockStyle.Left;updateButton.Click+=(o,e)=>{if(checkUpdate!=null)checkUpdate(this);};Span(agent,updateButton,40);
    Span(agent,new Label{Text="未获取到数据时显示横线，不将未知当作空闲。",Dock=DockStyle.Fill,ForeColor=Muted,TextAlign=ContentAlignment.MiddleLeft},42);
    Section(server,"可选云服务器","默认关闭。先填写现有 AWS CLI 的连接信息，随后可手动启用。");
    profile=Field(server,"CLI profile",s.AwsProfile);region=Field(server,"区域 Region",s.AwsRegion);instance=Field(server,"EC2 实例 ID",s.AwsInstance);
@@ -816,7 +818,7 @@ namespace PocketHud {
    var fixedKeys=order.Items.Cast<Entry>().Select(x=>x.Key).ToArray();
    var hiddenCloud=on?new string[0]:settings.Order.Where(k=>k.StartsWith("aws_")&&tiles[k].Checked).ToArray();
    var saved=fixedKeys.Concat(hiddenCloud).Distinct().ToArray();settings.Order=saved.Concat(settings.Order.Where(k=>!saved.Contains(k))).ToArray();settings.Pinned=saved;
-   settings.LightTheme=light;settings.RefreshSeconds=(int)refresh.Value;settings.CpuThreshold=(int)cpu.Value;settings.MemoryThreshold=(int)mem.Value;settings.DiskThreshold=(int)disk.Value;settings.Topmost=top.Checked;settings.Alerts=alerts.Checked;settings.WindowsNotifications=windowsAlerts.Checked;settings.RepeatAlerts=repeatAlerts.Checked;settings.AlertCooldownMinutes=(int)alertCooldown.Value;settings.AlertMuteMinutes=(int)alertMute.Value;settings.AlertMutedUntil=muteUntil;
+   settings.AutoUpdate=autoUpdate.Checked;settings.LightTheme=light;settings.RefreshSeconds=(int)refresh.Value;settings.CpuThreshold=(int)cpu.Value;settings.MemoryThreshold=(int)mem.Value;settings.DiskThreshold=(int)disk.Value;settings.Topmost=top.Checked;settings.Alerts=alerts.Checked;settings.WindowsNotifications=windowsAlerts.Checked;settings.RepeatAlerts=repeatAlerts.Checked;settings.AlertCooldownMinutes=(int)alertCooldown.Value;settings.AlertMuteMinutes=(int)alertMute.Value;settings.AlertMutedUntil=muteUntil;
    settings.AwsActive=on;settings.AwsProfile=cfg.Profile;settings.AwsRegion=cfg.Region;settings.AwsInstance=cfg.Instance;settings.AwsRefreshSeconds=(int)awsInterval.Value;settings.AwsCpuThreshold=(int)awsCpu.Value;settings.AwsMemoryThreshold=(int)awsMem.Value;settings.AwsDiskThreshold=(int)awsDisk.Value;settings.AwsSwapThreshold=(int)awsSwap.Value;settings.AwsTerminal=terminal.Text;settings.AwsBuddy=buddy.Text;
    DialogResult=DialogResult.OK;Close();
   }

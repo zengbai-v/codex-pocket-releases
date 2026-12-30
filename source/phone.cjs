@@ -28,6 +28,29 @@ function publicLookup(name,options,cb){
   cb(null,records[0].address,4);
  });
 }
+function remoteAgent(host){
+ const agent=new https.Agent({keepAlive:false});
+ agent.createConnection=(_options,callback)=>{
+  dns.lookup(host,{all:true,family:4},(err,records)=>{
+   if(err||!records.length||records.some(r=>denied.check(r.address)))return callback(Error('No public address'));
+   const tls=require('node:tls'),sockets=[];
+   let waiting=records.length,done=false;
+   for(const r of records){
+    const s=tls.connect({host:r.address,port:443,servername:host,rejectUnauthorized:true,ALPNProtocols:['http/1.1']});
+    sockets.push(s);
+    s.setTimeout(8500,()=>s.destroy(Error('TLS connect timeout')));
+    s.once('error',e=>{if(!done&&!--waiting){done=true;callback(e)}});
+    s.once('secureConnect',()=>{
+     if(done){s.destroy();return}
+     done=true;s.setTimeout(0);
+     for(const other of sockets)if(other!==s)other.destroy();
+     callback(null,s);
+    });
+   }
+  });
+ };
+ return agent;
+}
 function request(host,route,{local=false,body,challenge}={}){
  const headers={Host:host};
  if(local)headers['X-Forwarded-Proto']='https';
@@ -35,7 +58,7 @@ function request(host,route,{local=false,body,challenge}={}){
  if(body)headers['Content-Type']='application/json';
  return new Promise((resolve,reject)=>{
   const opts=local?{hostname:'127.0.0.1',port:38765}:{hostname:host,servername:host,lookup:publicLookup,family:4,rejectUnauthorized:true};
-  const req=(local?http:https).request({...opts,path:route,method:body?'POST':'GET',headers,agent:false,signal:AbortSignal.timeout(local?1200:body?30000:6500)},res=>{
+  const req=(local?http:https).request({...opts,path:route,method:body?'POST':'GET',headers,agent:local?false:remoteAgent(host),signal:AbortSignal.timeout(local?1200:body?30000:12000)},res=>{
    let data='';
    res.setEncoding('utf8');
    res.on('error',reject);
@@ -65,6 +88,7 @@ async function enroll(input,send=request){
  const address=domain(input.address);
  if(input.approved!==true)fail('consent');
  fresh();
+ let historyRoots=[];if(input.includeHistory===true){const rpc=await new (require("./rpc.cjs").Rpc)().init();try{historyRoots=await require("./history-roots.cjs").discoverHistoryRoots(rpc,file("work"))}catch{fail("history")}finally{rpc.close()}}
  const secret=String(input.credential||'').trim();
  let host=address,token=secret,channel;
  if(input.mode==='claim'||input.mode==='apply'){
@@ -95,7 +119,7 @@ async function enroll(input,send=request){
  try{
   if(channel)put('channel.json',JSON.stringify(channel));
   put('tunnel.token',token);
-  put('node.json',JSON.stringify(station.config({host,name:input.mode==='apply'?input.prefix:'Windows',nodeId:crypto.randomUUID(),role:'node',phoneManaged:true})));
+  put('node.json',JSON.stringify(station.config({host,name:input.mode==='apply'?input.prefix:'Windows',nodeId:crypto.randomUUID(),role:'node',phoneManaged:true,historyRoots})));
  }catch(e){for(const name of created.reverse())fs.unlinkSync(file(name));throw e}
 }
 async function application(a,action,send=request){
@@ -127,7 +151,7 @@ async function application(a,action,send=request){
   if(r.state==='approved')credential=(await post('collect')).code;
   else if(r.state==='delivered'&&UUID.test(r.id))credential=invitation(receipt,r.id);
   else if(r.state!=='claimed')fail('response');
-  await enroll({mode:'apply',approved:true,address,prefix,expected,receipt,credential,resume:r.state==='claimed'},send);
+  await enroll({mode:'apply',approved:true,address,prefix,expected,receipt,credential,includeHistory:a.includeHistory===true,resume:r.state==='claimed'},send);
  }
  // Once the profile is committed, a lost ack must never lead to another claim.
  try{await post('ack');return {discard:true}}catch{return {ackPending:true}}
@@ -197,13 +221,13 @@ async function run(input){
   const url='https://'+host+'/';
   const db=new (require('node:sqlite').DatabaseSync)(file('node.sqlite'),{readOnly:true});
   try{
-   const row=db.prepare('SELECT user IS NULL AS first FROM realm WHERE scope=?').get('node-'+d.nodeId);
+   const row=db.prepare('SELECT user IS NULL AS first,until FROM realm WHERE scope=?').get('node-'+d.nodeId);
    if(!row)fail('identity');
-   result.first=!!row.first;
+   result.first=!!row.first;result.codeExpires=row.until||0;result.nodeId=d.nodeId;
   }finally{db.close()}
   if(input.action==='invite'&&result.first){
    const auth=station.open(d);
-   try{result.code=auth.invite()}finally{auth.db.close()}
+   try{result.code=auth.invite();result.codeExpires=auth.db.prepare("SELECT until FROM realm WHERE id=1").get().until}finally{auth.db.close()}
   }
   return {...result,state:'ready',url,qr:qr(url)};
  }catch(e){
@@ -211,7 +235,7 @@ async function run(input){
   return {...result,configured:exists('node.json'),error,discard:input.action==='apply'&&['domain','prefix','existing','codex','runtime'].includes(error)};
  }
 }
-module.exports={domain,publicLookup,enroll,application,qr,probe,run};
+module.exports={domain,publicLookup,remoteAgent,enroll,application,qr,probe,run};
 if(require.main===module){
  process.umask(0o077);
  if(process.stdin.isTTY||process.stdout.isTTY)process.exit(2);
