@@ -58,19 +58,29 @@ function checkToken(token){
   if(!UUID.test(v.t)||!/^[a-f0-9]{32}$/i.test(v.a)||typeof v.s!=='string'||Buffer.from(v.s,'base64').length<16)fail('token');
  }catch{fail('token')}
 }
+function fresh(){
+ if(['node.json','node.sqlite','channel.json','tunnel.token'].some(exists))fail('existing');
+}
 async function enroll(input,send=request){
  const address=domain(input.address);
  if(input.approved!==true)fail('consent');
- if(exists('node.json')||exists('node.sqlite')||exists('channel.json')||exists('tunnel.token'))fail('existing');
+ fresh();
  const secret=String(input.credential||'').trim();
  let host=address,token=secret,channel;
- if(input.mode==='claim'){
+ if(input.mode==='claim'||input.mode==='apply'){
+  const bound=input.mode==='apply';
+  const body=bound?{receipt:input.receipt}:{};
+  let route='/claim';
+  if(bound&&input.resume)route='/request/resume';
+  else{
   if(!/^[\w-]{43}$/.test(secret))fail('invite');
-  const r=await send(address,'/claim',{body:{code:secret}});
-  if(r.status!==200)fail('invite');
+   body.code=secret;
+  }
+  const r=await send(address,route,{body});
+  if(r.status!==200)fail(bound?'interrupted':'invite');
   const data=JSON.parse(r.data);
   host=domain(data.host);
-  if(host!==data.host||host===address||!/^[\w-]{43}$/.test(data.feed))fail('response');
+  if(host!==data.host||host===address||bound&&host!==input.expected||!/^[\w-]{43}$/.test(data.feed))fail('response');
   token=data.token;
   channel={domain:address,feed:data.feed};
  }else if(input.mode!=='self')fail('mode');
@@ -85,8 +95,42 @@ async function enroll(input,send=request){
  try{
   if(channel)put('channel.json',JSON.stringify(channel));
   put('tunnel.token',token);
-  put('node.json',JSON.stringify(station.config({host,name:'Windows',nodeId:crypto.randomUUID(),role:'node',phoneManaged:true})));
+  put('node.json',JSON.stringify(station.config({host,name:input.mode==='apply'?input.prefix:'Windows',nodeId:crypto.randomUUID(),role:'node',phoneManaged:true})));
  }catch(e){for(const name of created.reverse())fs.unlinkSync(file(name));throw e}
+}
+async function application(a,action,send=request){
+ const {label,reserved,invitation}=require('./applications.cjs');
+ const address=domain(a.portal),zone=domain(a.zone),{receipt,prefix}=a;
+ if(!label.test(prefix)||prefix.startsWith('xn--')||reserved.has(prefix))fail('prefix');
+ const expected=domain(prefix+'.'+zone);
+ if(expected===address)fail('prefix');
+ async function post(step,extra){
+  const r=await send(address,'/request/'+step,{body:{receipt,...extra}});
+  if(r.status===404&&step==='status')return {host:expected,state:'expired'};
+  if(r.status===429)fail('limited');
+  if(step==='apply'&&[400,409].includes(r.status))fail('prefix');
+  if(r.status!==200)fail('interrupted');
+  const data=JSON.parse(r.data);
+  if(data.host!==expected)fail('response');
+  return data;
+ }
+ if(exists('node.json')){
+  const d=JSON.parse(fs.readFileSync(file('node.json'),'utf8'));
+  if(!d.phoneManaged||d.host!==expected)fail('existing');
+ }else{
+  fresh();
+  const r=action==='apply'?await post('apply',{prefix,expected}):await post(action==='cancel'?'cancel':'status');
+  const pending={state:r.state,host:expected};
+  if(['rejected','cancelled','expired','conflict','revoked','review','complete'].includes(r.state))return {...pending,discard:true};
+  if(['pending','creating'].includes(r.state))return pending;
+  let credential;
+  if(r.state==='approved')credential=(await post('collect')).code;
+  else if(r.state==='delivered'&&UUID.test(r.id))credential=invitation(receipt,r.id);
+  else if(r.state!=='claimed')fail('response');
+  await enroll({mode:'apply',approved:true,address,prefix,expected,receipt,credential,resume:r.state==='claimed'},send);
+ }
+ // Once the profile is committed, a lost ack must never lead to another claim.
+ try{await post('ack');return {discard:true}}catch{return {ackPending:true}}
 }
 function qr(url){
  const matrix=require('qrcode-generator')(0,'M');matrix.addData(url,'Byte');matrix.make();
@@ -114,8 +158,19 @@ async function run(input){
  try{
   fs.mkdirSync(file('work'),{recursive:true,mode:0o700});
   result.codex=codex();
-  const connect=input.action==='connect';
-  if(connect){
+  let connect=input.action==='connect';
+  if(input.application){
+   if(connect||input.action==='apply'&&!input.approved)fail('consent');
+   if(!result.configured&&input.action!=='cancel'){
+    if(result.codex!=='ok')fail('codex');
+    if(!fs.existsSync(path.join(__dirname,'bin','cloudflared.exe')))fail('runtime');
+   }
+   const update=await application(input.application,input.action);
+   Object.assign(result,update);
+   if(update.state)return result;
+   connect=!result.configured||input.action==='boot'||input.action==='start';
+  }else if(input.action==='apply')fail('consent');
+  else if(connect){
    if(result.codex!=='ok')fail('codex');
    if(!fs.existsSync(path.join(__dirname,'bin','cloudflared.exe')))fail('runtime');
    await enroll(input);
@@ -151,9 +206,12 @@ async function run(input){
    try{result.code=auth.invite()}finally{auth.db.close()}
   }
   return {...result,state:'ready',url,qr:qr(url)};
- }catch(e){return {...result,configured:exists('node.json'),error:e.reason||'failed'}}
+ }catch(e){
+  const error=e.reason||(input.application?'interrupted':'failed');
+  return {...result,configured:exists('node.json'),error,discard:input.action==='apply'&&['domain','prefix','existing','codex','runtime'].includes(error)};
+ }
 }
-module.exports={domain,publicLookup,enroll,qr,probe,run};
+module.exports={domain,publicLookup,enroll,application,qr,probe,run};
 if(require.main===module){
  process.umask(0o077);
  if(process.stdin.isTTY||process.stdout.isTTY)process.exit(2);

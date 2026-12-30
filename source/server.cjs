@@ -9,7 +9,7 @@ let clientPromise;async function getClient(){if(!clientPromise)clientPromise=new
 function info(t){return{id:t.id,title:trim(t.name||t.preview||'未命名会话'),folder:trim(path.win32.basename(t.cwd||''),100),updatedAt:t.updatedAt,status:t.status?.type||'unknown',flags:t.status?.activeFlags||[]}}
 function msgs(turns){return turns.flatMap(t=>(t.items||[]).flatMap(i=>i.type==='userMessage'?[{id:i.id,role:'user',text:(i.content||[]).map(x=>x.type==='text'?x.text.split('\n\nAttached local files (user-provided;')[0]:'[附件]').join('\n'),clientId:i.clientId||null}]:i.type==='agentMessage'?[{id:i.id,role:'assistant',text:trim(i.text,200000)}]:[]))}
 function json(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(value))}
-async function body(req){if(!String(req.headers['content-type']||'').startsWith('application/json'))throw new HttpError(415,'仅支持 JSON');req.setEncoding('utf8');let s='';for await(const c of req){s+=c;if(Buffer.byteLength(s)>65536)throw new HttpError(413,'消息过长')}try{return JSON.parse(s)}catch{throw new HttpError(400,'无效请求')}}
+async function body(req,limit=65536){if(!String(req.headers['content-type']||'').startsWith('application/json'))throw new HttpError(415,'仅支持 JSON');req.setEncoding('utf8');let s='';for await(const c of req){s+=c;if(Buffer.byteLength(s)>limit)throw new HttpError(413,'消息过长')}try{return JSON.parse(s)}catch{throw new HttpError(400,'无效请求')}}
 function scoped(t,root){return allowed(t)&&(!root||t.cwd&&path.isAbsolute(t.cwd)&&[root].flat().includes(path.resolve(t.cwd)))}
 async function list(rpc,cursor,search,root){const x=await rpc.request('thread/list',{currentAccountOnly:true,...(root?{cwd:root}:{}),limit:40,sortKey:'updated_at',sourceKinds:['appServer','cli','vscode'],archived:false,...(cursor?{cursor}:{}),...(search?{searchTerm:search}:{})});return{threads:x.data.filter(t=>scoped(t,root)).map(info),nextCursor:x.nextCursor}}
 async function permitted(rpc,id,root){if(!UUID.test(id))throw new HttpError(400,'Invalid conversation ID');const x=await rpc.request('thread/list',{currentAccountOnly:true,includedThreadIds:[id],limit:1,sourceKinds:['appServer','cli','vscode']});const t=x.data.find(t=>t.id===id&&scoped(t,root));if(!t)throw new HttpError(404,'会话不可访问');return root?path.resolve(t.cwd):t.cwd}
@@ -231,6 +231,17 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
   if(!closed)res.end()
  }
 
+ const clients=new Map();
+ let windowEnd=0,total=0;
+ function throttle(req,apply){
+  const now=Date.now();
+  if(now>=windowEnd){windowEnd=now+60000;total=0;clients.clear()}
+  const ip=req.headers['cf-connecting-ip']||req.socket.remoteAddress;
+  if(++total>1200)throw new HttpError(429,'请稍后重试');
+  const hits=clients.get(ip)||{all:0,apply:0};
+  clients.set(ip,hits);
+  if(++hits.all>60||(apply&&++hits.apply>6))throw new HttpError(429,'请稍后重试');
+ }
  const handler=async(req,res)=>{
   res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
   try{
@@ -238,8 +249,11 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
    const u=new URL(req.url,origin),route=u.pathname;
    if(auth){
     if(!tls&&req.headers['x-forwarded-proto']!=='https')throw new HttpError(403,'需要 HTTPS');
-    if(admin&&['/claim','/channel'].includes(route)&&req.method==='POST'&&!req.headers.origin)return json(res,200,await admin('POST',route,await body(req)));
-    if(['/claim','/channel'].includes(route))throw new HttpError(403,'客户端不支持');
+    if(['/claim','/channel'].includes(route)||admin&&require('./control.cjs').requestRoutes.has(route)){
+     if(!admin||req.method!=='POST'||req.headers.origin||u.search)throw new HttpError(403,'客户端不支持');
+     if(route!=='/channel')throttle(req,route==='/request/apply');
+     return json(res,200,await admin('POST',route,await body(req,1024)));
+    }
     if(req.method!=='GET'&&req.headers.origin!==origin)throw new HttpError(403,'来源不匹配');
     const file=name=>{
      res.setHeader('Content-Type',({'html':'text/html','css':'text/css','js':'text/javascript'})[name.split('.').pop()]+'; charset=utf-8');
@@ -277,7 +291,7 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
      const {jobId}=await body(req);await queue.cancel(jobId);return json(res,200,{});
     }
     if(req.method==='GET'&&route==='/station.js')return file('station.js');
-    if(req.method==='GET'&&route==='/api/node')return json(res,200,{...station,workspaceCount:roots.length,build:'3.5.0-rc.12',version:require('./package.json').version,platform:process.platform,update:updates?.latest});
+    if(req.method==='GET'&&route==='/api/node')return json(res,200,{...station,workspaceCount:roots.length,build:'3.5.0-rc.13',version:require('./package.json').version,platform:process.platform,update:updates?.latest});
     if(req.method==='GET'&&route==='/api/metrics')return json(res,200,{...await sample(),nodeId:station.nodeId,running:running()});
    }
    if(req.method==='GET'&&['/','/submission-journal.js','/app.js','/style.css','/app.webmanifest','/sw.js','/icon-192.png','/icon-512.png','/apple-touch-icon.png'].includes(route)){let file=route==='/'?'index.html':route.slice(1);let type={'index.html':'text/html; charset=utf-8','app.js':'text/javascript; charset=utf-8','submission-journal.js':'text/javascript; charset=utf-8','sw.js':'text/javascript; charset=utf-8','style.css':'text/css; charset=utf-8','app.webmanifest':'application/manifest+json'}[file]||'image/png';res.writeHead(200,{'Content-Type':type});res.end(fs.readFileSync(path.join(__dirname,'web',file)));return}

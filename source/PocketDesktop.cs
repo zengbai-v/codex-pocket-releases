@@ -5,8 +5,8 @@ using System.Reflection;
 
 [assembly: AssemblyTitle("Pocket")]
 [assembly: AssemblyProduct("Codex Pocket")]
-[assembly: AssemblyInformationalVersion("3.5.0-rc.12")]
-[assembly: AssemblyFileVersion("3.5.0.12")]
+[assembly: AssemblyInformationalVersion("3.5.0-rc.13")]
+[assembly: AssemblyFileVersion("3.5.0.13")]
 
 namespace PocketHud {
  public static partial class Program {

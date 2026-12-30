@@ -44,7 +44,7 @@ function start(createServer){
  if(!admin)fs.mkdirSync(work,{recursive:true});
  if(d.access?.proxy)process.env.HTTPS_PROXY=process.env.HTTP_PROXY=d.access.proxy;
  const options={host:d.host,origin:'https://'+d.host,auth,verify,receiptDir:path.join(home,'data'),newChatCwd:work,pushEnabled:!admin};
- if(admin)options.admin=require('./control.cjs').control(auth.db,home);
+ if(admin)options.admin=require('./control.cjs').control(auth.db,home,undefined,d.host);
  else {
   options.historyRoots=d.historyRoots;
   if(process.platform==='win32'){

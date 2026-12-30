@@ -27,9 +27,11 @@ function cloud(home){
   revoke:id=>api(base+'/'+id+'/configurations','PUT',{config:{ingress:[{service:'http_status:404'}]}})
  };
 }
-function control(db,home,provider=()=>cloud(home)){
+const requestRoutes=new Set(['apply','status','collect','resume','ack','cancel'].map(x=>'/request/'+x));
+function control(db,home,provider=()=>cloud(home),adminHost,settings=()=>JSON.parse(fs.readFileSync(path.join(home,'cloud.json'),'utf8'))){
  db.exec('CREATE TABLE IF NOT EXISTS nodes(host TEXT PRIMARY KEY,alias TEXT,tunnel TEXT,state TEXT,hash TEXT,expires INTEGER,feed TEXT); CREATE TABLE IF NOT EXISTS audit(at INTEGER,action TEXT,ok INTEGER)');
  const log=db.prepare('INSERT INTO audit VALUES(?,?,?)');
+ const requests=require('./applications.cjs').applications(db,settings,adminHost);
  const releases=path.join(home,'verified.json');
  function builds(){
   if(!fs.existsSync(releases))return [];
@@ -47,14 +49,22 @@ function control(db,home,provider=()=>cloud(home)){
    return fs.existsSync(p)?JSON.parse(fs.readFileSync(p,'utf8')):{};
   }
   if(route==='/claim'){
+   requests.expire();
    if(typeof d.code!=='string'||d.code.length!==43)fail();
    const n=db.prepare("SELECT host,tunnel FROM nodes WHERE hash=? AND state='issued' AND expires>?").get(digest(d.code),Date.now());
    if(!n)fail();
+   const id=requests.confirm(n.host,d.receipt);
    const token=await provider().token(n.tunnel);
-   const feed=secret();
-   db.prepare("UPDATE nodes SET state='claimed',hash=NULL,feed=? WHERE host=?").run(digest(feed),n.host);
-   return {host:n.host,token,feed};
+   const result={host:n.host,token,feed:secret()};
+   db.exec('BEGIN IMMEDIATE');
+   try{
+    if(!db.prepare("UPDATE nodes SET state='claimed',hash=NULL,feed=? WHERE host=? AND state='issued' AND expires>? AND hash=?").run(digest(result.feed),n.host,Date.now(),digest(d.code)).changes)fail();
+    requests.committed(id,d.receipt,result);
+    db.exec('COMMIT');
+   }catch(e){db.exec('ROLLBACK');throw e}
+   return result;
   }
+  if(route.startsWith('/admin/requests/'))return requests.decide(d.id,route==='/admin/requests/approve',provider);
   if(route==='/admin/approve'){
    const b=builds().find(x=>x.sha256===d.sha256);
    if(!b)fail(404);
@@ -67,30 +77,39 @@ function control(db,home,provider=()=>cloud(home)){
   let host;
   try{host=normalizeHost(d.host)}catch{fail(400,'无效主机名')}
   const n=db.prepare('SELECT * FROM nodes WHERE host=?').get(host);
+  requests.expire();
   if(route==='/admin/revoke'){
    if(!n||n.state==='revoked'||d.confirm!==host)fail(409);
    if(n.tunnel)await provider().revoke(n.tunnel);
    db.prepare("UPDATE nodes SET state='revoked',hash=NULL WHERE host=?").run(host);
+   requests.invalidate(host);
    return {};
   }
   if(n){
    if(n.state!=='issued'||n.alias!==d.alias)fail(409,'节点不可重新发放');
   }else{
+   if(requests.byHost(host)||host===adminHost)fail(409,'前缀不可用');
    if(typeof d.alias!=='string'||!d.alias.trim()||d.alias.length>48)fail(400,'请填写别名');
    const cf=provider();
    await cf.create(host,id=>db.prepare("INSERT INTO nodes(host,alias,tunnel,state) VALUES(?,?,?,'pending')").run(host,d.alias,id));
   }
   const code=secret();
+  requests.invalidate(host);
   db.prepare("UPDATE nodes SET state='issued',hash=?,expires=? WHERE host=?").run(digest(code),Date.now()+3600000,host);
   return {code};
  }
  return async(method,route,d)=>{
-  if(method==='GET'&&route==='/admin')return {version:require('./package.json').version,nodes:db.prepare('SELECT host,alias,state,expires FROM nodes').all(),builds:builds(),audit:db.prepare('SELECT * FROM audit ORDER BY rowid DESC LIMIT 30').all()};
-  if(method!=='POST'||!['/channel','/claim','/admin/invite','/admin/revoke','/admin/approve'].includes(route)||!d)fail(404);
+  if(method==='GET'&&route==='/admin')return {version:require('./package.json').version,requests:requests.list(),nodes:db.prepare('SELECT host,alias,state,expires FROM nodes').all(),builds:builds(),audit:db.prepare('SELECT * FROM audit ORDER BY rowid DESC LIMIT 30').all()};
+  if(method!=='POST'||!d||typeof d!=='object')fail(404);
+  if(requestRoutes.has(route)){
+   if(busy&&route!=='/request/status')fail(429,'管理操作执行中');
+   return requests.client(route,d);
+  }
+  if(!['/channel','/claim','/admin/invite','/admin/revoke','/admin/approve','/admin/requests/approve','/admin/requests/reject'].includes(route))fail(404);
   if(busy)fail(429,'管理操作执行中');
   busy=true;let ok=0;
   try{const result=await action(route,d);ok=1;return result}
   finally{busy=false;if(route!=='/channel'&&(route!=='/claim'||ok))log.run(Date.now(),route,ok)}
  };
 }
-module.exports={control};
+module.exports={control,requestRoutes};

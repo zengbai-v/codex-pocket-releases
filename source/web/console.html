@@ -5,11 +5,13 @@
 <body class="portal"><section class="stack control">
 <div class="bar"><span class="eyebrow" id="version">POCKET ADMIN</span><button id="logout">退出登录</button></div>
 <h1>部署与发行</h1><p id="counts"></p>
+<div class="bar approvals"><h2>连接申请</h2><button id="refresh">刷新</button></div>
+<p id="notice" role="status"></p>
+<div id="requests" aria-live="polite">正在读取申请…</div>
 <h2>节点授权</h2><div id="nodes"></div>
 <details><summary>签发单节点邀请</summary>
 <form id="issue"><label>用户别名<input name="alias" required maxlength="48"></label><label>新子域名<input name="host" placeholder="node.example.org" required></label>
 <button class="new-chat">创建独立隧道并邀请</button></form></details>
-<p id="notice" role="status"></p>
 <h2>已验证构建</h2><div id="builds"></div>
 <details><summary>管理记录</summary><div id="audit"></div></details>
 </section></body></html>

@@ -891,7 +891,7 @@ namespace PocketHud {
     RegisteredWaitHandle register=null;if(!test){form.Shown+=(o,e)=>{register=ThreadPool.RegisterWaitForSingleObject(showEvent,(_,timedOut)=>{if(!form.IsDisposed)try{form.BeginInvoke((Action)(()=>form.ShowHud()));}catch(InvalidOperationException){}},null,-1,false);};}
     if(test)AttachChecks(form,settings,profile,output);
     else if(launch)form.Shown+=(o,e)=>{
-     if(firstLaunch)form.BeginInvoke((Action)(()=>form.EditSettings(4)));
+     if(firstLaunch||File.Exists(Path.Combine(profile,"application.dpapi")))form.BeginInvoke((Action)(()=>form.EditSettings(4)));
      else form.CheckStartup(profile);
     };
     try{Application.Run(form);}finally{if(register!=null)register.Unregister(null);}

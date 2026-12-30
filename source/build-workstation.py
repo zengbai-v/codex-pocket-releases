@@ -3,14 +3,19 @@ from pathlib import Path
 import argparse, os, base64, hashlib, io, json, shutil, subprocess, tarfile, urllib.request, zipfile
 
 parser=argparse.ArgumentParser()
-parser.add_argument('--candidate',choices=['rc.1','rc.2','rc.3','rc.4','rc.5','rc.6','rc.7','rc.8','rc.9','rc.10','rc.11','rc.12'],default=None)
+parser.add_argument('--candidate',choices=['rc.1','rc.2','rc.3','rc.4','rc.5','rc.6','rc.7','rc.8','rc.9','rc.10','rc.11','rc.12','rc.13'],default=None)
+parser.add_argument('--portal',metavar='ADMIN_HOST',help='Public application portal')
+parser.add_argument('--zone',help='Public suffix for the subdomain preview')
 args=parser.parse_args()
+if args.portal or args.zone:
+    if not (args.portal and args.zone): parser.error('Specify both portal and zone')
+    subprocess.run(['node','-e',"const {normalizeHost}=require('./release.cjs');process.argv.slice(1).forEach(normalizeHost)",args.portal,args.zone],check=True)
 version=json.loads(Path('package.json').read_text())['version']
 if args.candidate: version+='-'+args.candidate
 out=Path('output/packages')/version
 out.mkdir(parents=True,exist_ok=True)
 lock=json.loads(Path('package-lock.json').read_text())['packages']
-common='jobs.cjs server.cjs config.cjs rpc.cjs exports.cjs access.cjs push.cjs auth.cjs control.cjs channel.cjs metrics.cjs station.cjs release.cjs trust.pem licenses/Node-LICENSE.txt licenses/http_ece-LICENSE.txt'.split()
+common='jobs.cjs server.cjs config.cjs rpc.cjs exports.cjs access.cjs push.cjs auth.cjs control.cjs applications.cjs channel.cjs metrics.cjs station.cjs release.cjs trust.pem licenses/Node-LICENSE.txt licenses/http_ece-LICENSE.txt'.split()
 common+=['web/'+x for x in 'app.js submission-journal.js jobs.js app.webmanifest apple-touch-icon.png console.html console.js icon-192.png icon-512.png index.html login.html login.js recovery.js station.css station.js style.css sw.js'.split()]
 
 def verified(p,expected):
@@ -37,7 +42,7 @@ def desktop():
     csc=Path(os.environ['WINDIR'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     exe=out/'Pocket.exe'
     subprocess.run([str(csc),'/nologo','/target:winexe','/optimize+','/codepage:65001',
-        '/win32icon:icons/status-taskbar.ico','/out:'+str(exe),'/r:System.Web.Extensions.dll',
+        '/win32icon:icons/status-taskbar.ico','/out:'+str(exe),'/r:System.Security.dll','/r:System.Web.Extensions.dll',
         'PocketDesktop.cs','PocketHud.cs','PocketPhone.cs','PocketAws.cs','PocketIcons.cs'],check=True)
     return exe.read_bytes()
 
@@ -66,6 +71,7 @@ for platform in ['win32','linux']:
                     and not p.name.startswith('.') and (root.name!='qrcode-generator' or rel.as_posix()=='dist/qrcode.js')):
                 files[p.as_posix()]=p.read_bytes()
     if win:
+        if args.portal: files['portal.json']=json.dumps(dict(portal=args.portal,zone=args.zone)).encode()
         files['bin/node.exe']=verified(shutil.which('node.exe'),'3602f2bb1a10f2cbab4c36886218a33c1ab3db87290e73b033c46c77147d0237')
         files['bin/cloudflared.exe']=verified(shutil.which('cloudflared.exe'),'d5c1d82031da6253dcdcff64c944cd0fe063016edeb2e4fd088075fc9bd52d0a')
     else:
