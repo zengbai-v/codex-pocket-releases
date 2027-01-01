@@ -2,16 +2,15 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/station.css">
 <title>部署管理 · Codex Pocket</title><script defer src="/console.js"></script></head>
-<body class="portal"><section class="stack control">
-<div class="bar"><span class="eyebrow" id="version">POCKET ADMIN</span><button id="logout">退出登录</button></div>
-<h1>部署与发行</h1><p id="counts"></p>
-<div class="bar approvals"><h2>连接申请</h2><button id="refresh">刷新</button></div>
+<body class="portal admin-portal"><div role="main" class="stack control">
+<header class="admin-header"><div class="admin-header-title"><span class="eyebrow" id="version">POCKET ADMIN</span><h1>部署与发行</h1><p id="counts"></p></div><button id="logout" class="admin-action admin-secondary">退出登录</button></header>
+<section class="admin-section" aria-labelledby="request-heading"><div class="bar approvals"><h2 id="request-heading">连接申请</h2><button id="refresh" class="admin-action admin-secondary">刷新</button></div>
 <p id="notice" role="status"></p>
-<div id="requests" aria-live="polite">正在读取申请…</div>
-<h2>节点授权</h2><div id="nodes"></div>
-<details><summary>签发单节点邀请</summary>
-<form id="issue"><label>用户别名<input name="alias" required maxlength="48"></label><label>新子域名<input name="host" placeholder="node.example.org" required></label>
-<button class="new-chat">创建独立隧道并邀请</button></form></details>
-<h2>已验证构建</h2><div id="builds"></div>
-<details><summary>管理记录</summary><div id="audit"></div></details>
-</section></body></html>
+<div id="requests" class="admin-list" aria-live="polite"><p class="admin-empty">正在读取申请…</p></div></section>
+<section class="admin-section" aria-labelledby="node-heading"><h2 id="node-heading">节点授权</h2><div id="nodes" class="admin-list"></div>
+<details class="admin-disclosure"><summary>签发单节点邀请</summary>
+<form id="issue"><label>用户别名<input name="alias" required maxlength="48"></label><label>节点域名<input name="host" placeholder="node.example.org" required></label>
+<button class="admin-action admin-primary">创建隧道并签发邀请</button></form></details></section>
+<section class="admin-section" aria-labelledby="build-heading"><h2 id="build-heading">已验证构建</h2><div id="builds" class="admin-list"></div></section>
+<details class="admin-disclosure"><summary>管理记录</summary><div id="audit" class="admin-list"></div></details>
+</div></body></html>

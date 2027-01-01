@@ -20,11 +20,20 @@ function newest(rows,current){
  return tag;
 }
 async function check(current){
- const response=await fetch('https://api.github.com/repos/'+repo+'/releases?per_page=100',{
-  headers:{'user-agent':'Pocket-Windows','accept':'application/vnd.github+json'},redirect:'error',signal:AbortSignal.timeout(10000)
- });
- if(!response.ok)throw Error('Unavailable');
- return newest(await response.json(),current);
+ const rows=[],signal=AbortSignal.timeout(10000);
+ for(let page=1;page<=10;page++){
+  const response=await fetch('https://api.github.com/repos/'+repo+'/releases?per_page=100&page='+page,{
+   headers:{'user-agent':'Pocket-Windows','accept':'application/vnd.github+json'},redirect:'error',signal
+  });
+  if(!response.ok)throw Error('Unavailable');
+  const batch=await response.json();signal.throwIfAborted();
+  if(!Array.isArray(batch)||batch.length>100)throw Error('Invalid release data');
+  rows.push(...batch);
+  // The fixed endpoint and integer page keep response Link URLs from becoming request targets.
+  const next=/;\s*rel="next"/i.test(response.headers?.get('link')||'');
+  if(!next&&batch.length<100)return newest(rows,current);
+ }
+ throw Error('Incomplete release catalog');
 }
 module.exports={newest,check};
 if(require.main===module)check(process.argv[2]).then(tag=>process.stdout.write(tag),()=>{process.exitCode=1});

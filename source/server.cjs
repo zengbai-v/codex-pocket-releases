@@ -7,19 +7,115 @@ const trim=(s,n=240)=>typeof s==='string'?s.slice(0,n):'';
 class HttpError extends Error{constructor(status,message){super(message);this.status=status}}
 let clientPromise;async function getClient(){if(!clientPromise)clientPromise=new Rpc().init().catch(e=>{clientPromise=null;throw e});const client=await clientPromise;if(client.closed){clientPromise=null;return getClient()}return client}
 function info(t){return{id:t.id,title:trim(t.name||t.preview||'未命名会话'),folder:trim(path.win32.basename(t.cwd||''),100),updatedAt:t.updatedAt,status:t.status?.type||'unknown',flags:t.status?.activeFlags||[]}}
-function msgs(turns){return turns.flatMap(t=>(t.items||[]).flatMap(i=>i.type==='userMessage'?[{id:i.id,role:'user',text:(i.content||[]).map(x=>x.type==='text'?x.text.split('\n\nAttached local files (user-provided;')[0]:'[附件]').join('\n'),clientId:i.clientId||null}]:i.type==='agentMessage'?[{id:i.id,role:'assistant',text:trim(i.text,200000)}]:[]))}
+// Image refs are minted solely from authorized thread snapshots; RPC images use only the official image reader.
+const MAX_CHAT_IMAGE=7*1024*1024;
+const refString=x=>typeof x==='string'&&x.length>0&&x.length<=512&&!/[\x00-\x1f]/.test(x);
+// Only assistant-authored, observed ordinary relative image references are eligible.
+function relativeImage(raw){
+ if(typeof raw!=='string'||raw.length>512||/%(?:2f|5c|00|25)/i.test(raw))return null;
+ let v;try{v=decodeURIComponent(raw)}catch{return null}
+ if(v.startsWith('./'))v=v.slice(2);
+ if(!v||/[\\/:*?"<>|#%\x00-\x1f]/.test(v.replaceAll('/',''))||/[\\:#?%]/.test(v))return null;
+ const parts=v.split('/');
+ if(parts.some(x=>!x||x==='.'||x==='..'||/[. ]$/.test(x)||/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(x)))return null;
+ return /\.(?:png|jpe?g|gif|webp)$/i.test(v)?parts:null;
+}
+function markdownRefs(text){
+ const found=[];let fenced=false;
+ for(const line of text.split('\n')){
+  if(/^ {0,3}(?:`{3,}|~{3,})/.test(line)){fenced=!fenced;continue}
+  if(fenced||/^ {4}|^\t/.test(line))continue;
+  for(const m of line.replace(/`+[^`\n]*`+/g,m=>' '.repeat(m.length)).matchAll(/(?<![\\!])!\[([^\]\n]{0,200})\]\(([^()\n]{1,512})\)/g)){
+   const parts=relativeImage(m[2]);if(parts)found.push({markdown:m[0],parts});if(found.length>=32)return found;
+  }
+ }
+ return found;
+}
+function msgs(turns,registerImage){
+ const image=(t,i,index,source)=>{
+  const r=source?.imageRef;
+  if(!registerImage||!refString(t.id)||!refString(i.id)||index>1000||r&&(r.turnId!==t.id||r.itemId!==i.id||r.index!==index||r.sourceKey!=null&&!refString(r.sourceKey)))return {unavailable:true};
+  return registerImage({turnId:t.id,itemId:i.id,index,...(r?.sourceKey?{sourceKey:r.sourceKey}:{})});
+ };
+ return turns.flatMap(t=>(t.items||[]).flatMap(i=>{
+  if(i.type==='userMessage'){
+   const text=[],images=[];
+   (i.content||[]).forEach((x,index)=>{
+    if(x.type==='text')text.push(x.text.split('\n\nAttached local files (user-provided;')[0]);
+    else if(x.type==='image'||x.type==='localImage')images.push(image(t,i,index,x));
+    else text.push('[附件]');
+   });
+   return [{id:i.id,role:'user',text:text.join('\n'),clientId:i.clientId||null,...(images.length?{images}:{})}];
+  }
+  if(i.type==='agentMessage'){
+   const text=trim(i.text,200000),images=registerImage&&refString(t.id)&&refString(i.id)?markdownRefs(text).map(r=>({...registerImage({turnId:t.id,itemId:i.id,markdown:r.markdown,parts:r.parts}),markdown:r.markdown})):[];
+   return [{id:i.id,role:'assistant',text,...(images.length?{images}:{})}];
+  }
+  if(i.type==='imageGeneration'&&i.status==='completed')return [{id:i.id,role:'assistant',text:'',images:[image(t,i,0,i)]}];
+  return [];
+ }));
+}
+function imageBytes(result){
+ const value=result?.url??result?.result;
+ if(typeof value!=='string'||value.length>Math.ceil(MAX_CHAT_IMAGE/3)*4+64)throw new HttpError(413,'图片超过显示上限');
+ const data=value.match(/^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/);
+ const raw=data?data[2]:value;
+ if(!/^[A-Za-z0-9+/]+={0,2}$/.test(raw)||raw.length%4===1)throw new HttpError(415,'图片格式不支持');
+ const bytes=Buffer.from(raw,'base64');
+ if(!bytes.length||bytes.length>MAX_CHAT_IMAGE||bytes.toString('base64').replace(/=+$/,'')!==raw.replace(/=+$/,''))throw new HttpError(415,'图片数据无效');
+ return rasterBytes(bytes,data?.[1]);
+}
+function rasterBytes(bytes,declared){
+ const png=bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+ const jpeg=bytes[0]===255&&bytes[1]===216&&bytes[2]===255;
+ const webp=bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP';
+ const gif=['GIF87a','GIF89a'].includes(bytes.toString('ascii',0,6));
+ const mime=png?'image/png':jpeg?'image/jpeg':webp?'image/webp':gif?'image/gif':null;
+ if(!mime||declared&&declared!==mime)throw new HttpError(415,'图片格式不支持');
+ return {bytes,mime};
+}
+const diskKey=p=>process.platform==='win32'?p.toLowerCase():p;
+function localRaster(cwd,parts){
+ const fail=()=>new HttpError(404,'图片文件不可访问');
+ if(typeof cwd!=='string'||!path.isAbsolute(cwd)||/^[/\\]{2}/.test(cwd)||process.platform==='win32'&&!/^[a-z]:[\\/]/i.test(cwd))throw fail();
+ const root=fs.realpathSync.native(cwd);
+ if(diskKey(root)!==diskKey(path.resolve(cwd)))throw fail();
+ const resolveFile=()=>{
+  let target=root;
+  for(const [i,part] of parts.entries()){
+   target=path.join(target,part);
+   const st=fs.lstatSync(target);
+   if(st.isSymbolicLink()||i<parts.length-1&&!st.isDirectory()||i===parts.length-1&&(!st.isFile()||st.nlink!==1))throw fail();
+  }
+  const real=fs.realpathSync.native(target),rel=path.relative(root,real);
+  if(!rel||rel==='..'||rel.startsWith('..'+path.sep)||path.isAbsolute(rel)||diskKey(real)!==diskKey(target))throw fail();
+  return {real,stat:fs.statSync(real,{bigint:true})};
+ };
+ const before=resolveFile();
+ const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.nlink===1n&&b.nlink===1n;
+ const fd=fs.openSync(before.real,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
+ try{
+  const st=fs.fstatSync(fd,{bigint:true}),now=resolveFile();
+  if(!st.isFile()||!same(st,before.stat)||!same(st,now.stat))throw fail();
+  if(st.size<1n||st.size>BigInt(MAX_CHAT_IMAGE))throw new HttpError(413,'图片超过显示上限');
+  const bytes=Buffer.alloc(Number(st.size));let n=0;
+  while(n<bytes.length){const read=fs.readSync(fd,bytes,n,bytes.length-n,n);if(!read)throw fail();n+=read}
+  if(!same(st,fs.fstatSync(fd,{bigint:true}))||!same(st,resolveFile().stat))throw fail();
+  return rasterBytes(bytes);
+ }finally{fs.closeSync(fd)}
+}
 function json(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(value))}
 async function body(req,limit=65536){if(!String(req.headers['content-type']||'').startsWith('application/json'))throw new HttpError(415,'仅支持 JSON');req.setEncoding('utf8');let s='';for await(const c of req){s+=c;if(Buffer.byteLength(s)>limit)throw new HttpError(413,'消息过长')}try{return JSON.parse(s)}catch{throw new HttpError(400,'无效请求')}}
 function scoped(t,root){const key=p=>process.platform==="win32"?path.resolve(p).toLowerCase():path.resolve(p);return allowed(t)&&(!root||t.cwd&&path.isAbsolute(t.cwd)&&[root].flat().some(r=>key(r)===key(t.cwd)))}
 async function list(rpc,cursor,search,root){const x=await rpc.request('thread/list',{currentAccountOnly:true,...(root?{cwd:root}:{}),limit:40,sortKey:'updated_at',sourceKinds:['appServer','cli','vscode'],archived:false,...(cursor?{cursor}:{}),...(search?{searchTerm:search}:{})});return{threads:x.data.filter(t=>scoped(t,root)).map(info),nextCursor:x.nextCursor}}
 async function permitted(rpc,id,root){if(!UUID.test(id))throw new HttpError(400,'Invalid conversation ID');const x=await rpc.request('thread/list',{currentAccountOnly:true,includedThreadIds:[id],limit:1,sourceKinds:['appServer','cli','vscode']});const t=x.data.find(t=>t.id===id&&scoped(t,root));if(!t)throw new HttpError(404,'会话不可访问');return root?path.resolve(t.cwd):t.cwd}
-async function detail(rpc,id,cursor,alreadyAllowed=false,root){if(!alreadyAllowed)await permitted(rpc,id,root);const meta=await rpc.request('thread/read',{threadId:id,includeTurns:false});
- if(root&&(meta.thread.id!==id||!scoped(meta.thread,root)))throw new HttpError(404,'会话不可访问');
+async function detail(rpc,id,cursor,alreadyAllowed=false,root,registerImage){if(!alreadyAllowed)await permitted(rpc,id,root);const meta=await rpc.request('thread/read',{threadId:id,includeTurns:false});
+ if(meta.thread.id!==id||root&&!scoped(meta.thread,root))throw new HttpError(404,'会话不可访问');
  let turns,nextCursor=null;
  try{let x=await rpc.request('thread/turns/list',{threadId:id,limit:30,sortDirection:'desc',itemsView:'full',deferImages:true,...(cursor?{cursor}:{})});turns=x.data.reverse();nextCursor=x.nextCursor}
  catch(e){if(cursor||root)throw e;let x=await rpc.request('thread/read',{threadId:id,includeTurns:true});turns=x.thread.turns||[]}
  const q=await rpc.request('thread/queue/list',{threadId:id,limit:100});
- return{thread:info(meta.thread),messages:msgs(turns),lastTurn:turns.at(-1)?.status??null,turnStates:turns.map(t=>({id:t.id,status:t.status,clientIds:(t.items||[]).filter(i=>i.type==='userMessage'&&i.clientId).map(i=>i.clientId)})),queue:q.data.map(x=>({id:x.clientUserMessageId})),nextCursor}
+ return{thread:info(meta.thread),messages:msgs(turns,registerImage?ref=>registerImage(ref,meta.thread.cwd):undefined),lastTurn:turns.at(-1)?.status??null,turnStates:turns.map(t=>({id:t.id,status:t.status,clientIds:(t.items||[]).filter(i=>i.type==='userMessage'&&i.clientId).map(i=>i.clientId)})),queue:q.data.map(x=>({id:x.clientUserMessageId})),nextCursor}
 }
 function wake(id){if(process.platform!=="win32")return;if(!UUID.test(id))return;execFile('powershell.exe',['-NoProfile','-Command',"Start-Process -FilePath 'codex://threads/wake/"+id+"'"],{windowsHide:true},()=>{})}
 const MAX_UPLOAD=25*1024*1024;
@@ -40,14 +136,32 @@ function attachmentPath(root,id){
 }
 async function upload(req,root,max){
  if(req.headers['content-type']!=='application/octet-stream')throw new HttpError(415,'Upload requires binary data');
- const name=safeName(req.headers['x-pocket-filename']);
+ const name=safeName(req.headers['x-pocket-filename']),requested=req.headers['x-pocket-upload-id'];
+ if(requested!==undefined&&(typeof requested!=='string'||!UUID.test(requested)))throw new HttpError(400,'Invalid upload ID');
  if(Number(req.headers['content-length'])>max)throw new HttpError(413,'File exceeds limit');
  const chunks=[];let bytes=0;
  for await(const chunk of req){bytes+=chunk.length;if(bytes>max)throw new HttpError(413,'File exceeds limit');chunks.push(chunk)}
  if(!bytes)throw new HttpError(400,'Empty file');
- const id=crypto.randomUUID(),directory=path.join(root,id);
- fs.mkdirSync(root,{recursive:true});if(fs.lstatSync(root).isSymbolicLink())throw new HttpError(403,'附件目录不可用');fs.mkdirSync(directory);
- fs.writeFileSync(path.join(directory,name),Buffer.concat(chunks),{flag:'wx'});
+ const id=(requested??crypto.randomUUID()).toLowerCase(),directory=path.join(root,id),data=Buffer.concat(chunks);
+ fs.mkdirSync(root,{recursive:true});if(fs.lstatSync(root).isSymbolicLink())throw new HttpError(403,'附件目录不可用');
+ function existing(){
+  try{fs.lstatSync(directory)}catch(e){if(e.code==='ENOENT')return false;throw e}
+  try{
+   const file=attachmentPath(root,id);
+   if(path.basename(file)!==name||fs.statSync(file).size!==bytes||!fs.readFileSync(file).equals(data))throw Error('different upload');
+   return true;
+  }catch{throw new HttpError(409,'附件上传编号已使用，但文件名或内容不一致')}
+ }
+ // A lost reply can be retried with the original ID; an unrelated file is never replaced.
+ if(existing())return {id,name,size:bytes};
+ const stage=fs.mkdtempSync(path.join(root,'.upload-')),stagedFile=path.join(stage,name);
+ try{
+  fs.writeFileSync(stagedFile,data,{flag:'wx'});
+  try{fs.renameSync(stage,directory)}catch(e){if(!existing())throw e}
+ }finally{
+  // Only remove the transient file and directory created by this request.
+  if(fs.existsSync(stage)){try{fs.unlinkSync(stagedFile)}catch(e){if(e.code!=='ENOENT')throw e}fs.rmdirSync(stage)}
+ }
  return {id,name,size:bytes};
 }
 function messageInput(d,root){
@@ -71,7 +185,7 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
   if(disk.total-disk.used<256*1024**2||memory.total-memory.used<128*1024**2)throw new HttpError(503,'磁盘或内存不足，请先释放资源');
  }
  const lastSend=new Map();let lastNew=0;
- const push=pushEnabled?(pushFactory||require('./push.cjs').createPush)({dir:receiptDir,detail:(id,requestId)=>{
+ const push=pushEnabled?(pushFactory||require('./push.cjs').createPush)({dir:receiptDir,nodeId:station?.nodeId,detail:(id,requestId)=>{
   if(!station)return snapshot(id,null);
   const j=queue.get(requestId);
   if(!j?.turnId||j.threadId!==id)return {};
@@ -80,6 +194,31 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
  },subject:origin.startsWith('https://')?origin:'mailto:owner@example.com'}):null;
  function follow(id,requestId){try{push?.track(id,requestId)}catch{}}
  const live=new Map(),snapshotInflight=new Map(),snapshotEpoch=crypto.randomUUID();let streams=0,snapshotSequence=0;
+ const imageRefs=new Map(),imageSecret=crypto.randomBytes(32);let pictureReads=0;
+ function registerImage(threadId,ref,cwd){
+  const key=crypto.createHmac('sha256',imageSecret).update(JSON.stringify([threadId,ref,ref.markdown?cwd:null])).digest('hex');
+  imageRefs.delete(key);imageRefs.set(key,{threadId,ref,cwd});
+  if(imageRefs.size>4096)imageRefs.delete(imageRefs.keys().next().value);
+  return {id:key};
+ }
+ async function readImage(req,res,id,key){
+  const entry=imageRefs.get(key);
+  if(!entry||entry.threadId!==id)throw new HttpError(404,'图片已失效，请刷新原会话');
+  if(pictureReads>=4)throw new HttpError(429,'图片正在加载，请重试');
+  pictureReads++;
+  try{
+   const rpc=await client();const cwd=await permitted(rpc,id,roots);
+   let picture;
+   if(entry.ref.markdown){
+    if(typeof cwd!=='string'||typeof entry.cwd!=='string'||diskKey(path.resolve(cwd))!==diskKey(path.resolve(entry.cwd)))throw new HttpError(404,'图片工作区已变更');
+    try{picture=localRaster(cwd,entry.ref.parts)}catch(e){if(e instanceof HttpError)throw e;throw new HttpError(404,'图片文件不可访问')}
+   }else picture=imageBytes(await rpc.request('thread/images/read',{threadId:id,...entry.ref},15000));
+   if(auth&&!auth.session(req))throw new HttpError(401,'请重新登录');
+   const currentCwd=await permitted(rpc,id,roots);if(entry.ref.markdown&&(!currentCwd||diskKey(path.resolve(currentCwd))!==diskKey(path.resolve(cwd))))throw new HttpError(404,'图片工作区已变更');if(auth&&!auth.session(req))throw new HttpError(401,'请重新登录');
+   const {bytes,mime}=picture;
+   res.writeHead(200,{'Content-Type':mime,'Content-Length':bytes.length});res.end(bytes);
+  }finally{pictureReads--}
+ }
  const queue=station&&!admin?require('./jobs.cjs').jobs({file:path.join(receiptDir,'jobs.sqlite'),nodeId:station.nodeId,launch,inspect,findDispatched}):null;
  async function inspect(threadId,turnId){
   const rpc=await client();
@@ -104,8 +243,9 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
   const result=await (await client()).request('account/rateLimits/read',{},5000);
   const limits=result.rateLimitsByLimitId?.codex??result.rateLimits;
   const w=[limits?.primary,limits?.secondary].find(x=>x?.windowDurationMins===300);
-  if(!Number.isFinite(w?.usedPercent))throw new HttpError(503,'暂无五小时额度信号');
-  return {remaining:100-w.usedPercent,resetsAt:w.resetsAt*1000||null,sampledAt:Date.now()};
+  if(!Number.isFinite(w?.usedPercent)||w.usedPercent<0||w.usedPercent>100)throw new HttpError(503,'暂无五小时额度信号');
+  const reset=Number.isFinite(w.resetsAt)&&w.resetsAt>0&&Number.isSafeInteger(w.resetsAt*1000)?w.resetsAt*1000:null;
+  return {remaining:100-w.usedPercent,resetsAt:reset,sampledAt:Date.now()};
  }
  // HUD: current-account metadata only, from exact already-authorized workspace roots.
  async function hudQuota(){
@@ -150,7 +290,7 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
    ended=true;
    let reason='';
    try{
-    j.files=listExports(exportDir).files.filter(f=>!before.some(b=>b.name===f.name&&b.size===f.size&&b.updatedAt===f.updatedAt));
+    j.files=listExports(exportDir).files.filter(f=>!before.some(b=>b.name===f.name&&b.revision===f.revision));
    }catch{reason='成果目录不可用'}
    const state=require('./jobs.cjs').outcome(turn,j)||'unknown';
    j.verifiedAt=Date.now();
@@ -162,7 +302,7 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
    if(ended||m.params?.threadId!==id)return;
    if(m.method==='turn/started'){
     started=m.params.turn?.id;
-    if(j.turnId&&started===j.turnId&&j.state==='submitted'){j.verifiedAt=Date.now();task.save('running')}
+    if(j.turnId&&started===j.turnId&&task.observed().state==='submitted'){j.verifiedAt=Date.now();task.observe('running')}
    }
    if(m.method==='turn/completed'){
     if(!j.turnId)early=m.params.turn;else finish(m.params.turn);
@@ -170,17 +310,18 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
    if(m.method==='thread/status/changed'&&j.turnId&&m.params.status?.type==='active'){
     const waiting=m.params.status.activeFlags?.some(x=>['waitingOnApproval','waitingOnUserInput'].includes(x));
     j.verifiedAt=Date.now();
-    if(waiting)task.save('waiting_approval','请在原生客户端核对操作和权限');
-    else if(j.state==='waiting_approval')task.save('running');
+    if(waiting)task.observe('waiting_approval','请在原生客户端核对操作和权限');
+    else if(task.observed().state==='waiting_approval')task.observe('running');
    }
   });
   rpc.on('serverRequest',m=>{
    if(!ended&&m.params?.threadId===id&&(!j.turnId||j.turnId===m.params.turnId)&&m.method.endsWith('requestApproval')){
-    j.verifiedAt=Date.now();task.save('waiting_approval','Pocket 不代批，请在原生客户端核对权限');
+    j.verifiedAt=Date.now();task.observe('waiting_approval','Pocket 不代批，请在原生客户端核对权限');
    }
   });
-  rpc.proc?.once('exit',()=>{if(!ended)task.finish('unknown','执行器连接中断，请核对原会话')});
-  j.dispatched=true;task.save('submitting','正在提交');
+  rpc.proc?.once('exit',()=>{if(!ended)task.finish(j.dispatched?'unknown':'failed',j.dispatched?'执行器连接中断，请核对原会话':'执行器在提交前退出')});
+  if(rpc.closed)throw new HttpError(503,'执行器在提交前退出');
+  j.dispatched=true;try{task.save('submitting','正在提交')}catch(e){j.dispatched=false;throw e}
   const {turn}=await rpc.request('turn/start',{threadId:id,input,clientUserMessageId:'pocket:'+j.jobId});
   if(!turn.id)throw Error('Missing turn ID');
   j.turnId=turn.id;
@@ -188,11 +329,12 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
   follow(id,j.jobId);
   if(early?.id===turn.id)return finish(early);
   if(require('./jobs.cjs').outcome(turn,j))return finish(turn);
+  const observed=task.observed();
   if(started===turn.id||turn.status==='inProgress'){
    j.verifiedAt=Date.now();
-   if(j.state==='waiting_approval')task.save(j.state,j.reason);else task.save('running');
-  }else if(j.state==='waiting_approval')task.save(j.state,j.reason);
-  else task.save('submitted','已提交，等待执行确认');
+   if(observed.state==='waiting_approval')task.observe(observed.state,observed.reason);else task.observe('running');
+  }else if(observed.state==='waiting_approval')task.observe(observed.state,observed.reason);
+  else task.observe('submitted','已提交，等待执行确认');
 
  }
  async function schedule(d,id,digest,res){
@@ -204,7 +346,7 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
   const j=await queue.submit(d,id,digest);
   return json(res,202,{state:['queued','submitted','running','waiting_approval','succeeded'].includes(j.state)?'queued':'uncertain',jobState:j.state,thread:j.thread,jobId:j.jobId,requestId:j.jobId,reason:j.reason});
  }
- async function readSnapshot(id,cursor){const local=live.get(id);let d;try{d=await detail(local?.running&&!local.rpc.closed?local.rpc:await client(),id,cursor,!!local&&!station,roots)}catch(e){if(station||!local||cursor)throw e;d={thread:info(local.thread),messages:[],turnStates:[],lastTurn:local.running?'inProgress':local.status||null,queue:[],nextCursor:null}}if(!cursor){if(local){for(const [itemId,text] of local.items){const m=d.messages.find(x=>x.id===itemId);if(m&&m.role==='assistant'){if(text.length>m.text.length&&text.startsWith(m.text))m.text=text}else if(!m)d.messages.push({id:itemId,role:'assistant',text})}if(local.running)d.lastTurn='inProgress'}}return d}
+ async function readSnapshot(id,cursor){const local=live.get(id);let d;try{d=await detail(local?.running&&!local.rpc.closed?local.rpc:await client(),id,cursor,!!local&&!station,roots,(ref,cwd)=>registerImage(id,ref,cwd))}catch(e){if(station||!local||cursor)throw e;d={thread:info(local.thread),messages:[],turnStates:[],lastTurn:local.running?'inProgress':local.status||null,queue:[],nextCursor:null}}if(!cursor){if(local){for(const [itemId,text] of local.items){const m=d.messages.find(x=>x.id===itemId);if(m&&m.role==='assistant'){if(text.length>m.text.length&&text.startsWith(m.text))m.text=text}else if(!m)d.messages.push({id:itemId,role:'assistant',text})}if(local.running)d.lastTurn='inProgress'}}return d}
  function snapshot(id,cursor){
   if(cursor)return readSnapshot(id,cursor);
   if(snapshotInflight.has(id))return snapshotInflight.get(id);
@@ -249,7 +391,7 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
    const u=new URL(req.url,origin),route=u.pathname;
    if(auth){
     if(!tls&&req.headers['x-forwarded-proto']!=='https')throw new HttpError(403,'需要 HTTPS');
-    if(['/claim','/channel'].includes(route)||admin&&require('./control.cjs').requestRoutes.has(route)){
+    if(['/claim','/channel','/relay/lease'].includes(route)||admin&&require('./control.cjs').requestRoutes.has(route)){
      if(!admin||req.method!=='POST'||req.headers.origin||u.search)throw new HttpError(403,'客户端不支持');
      if(route!=='/channel')throttle(req,route==='/request/apply');
      return json(res,200,await admin('POST',route,await body(req,1024)));
@@ -277,7 +419,7 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
     if(req.method==='GET'&&route==='/jobs.js')return file('jobs.js');
     if(req.method==='GET'&&route==='/api/jobs'){
      await recovered;
-     return json(res,200,queue.list().map(({digest,thread,target,dispatched,...job})=>({...job,canVerify:!!(job.turnId||job.threadId&&dispatched)})));
+     return json(res,200,queue.list().map(({digest,thread,target,dispatched,...job})=>({...job,canVerify:!job.persistencePending&&!!(job.turnId||job.threadId&&dispatched)})));
     }
     if(req.method==='GET'&&route==='/api/quota')return json(res,200,await quota());
     if(req.method==='POST'&&['/api/jobs/pause','/api/jobs/resume','/api/jobs/verify'].includes(route)){
@@ -291,7 +433,16 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
      const {jobId}=await body(req);await queue.cancel(jobId);return json(res,200,{});
     }
     if(req.method==='GET'&&route==='/station.js')return file('station.js');
-    if(req.method==='GET'&&route==='/api/node')return json(res,200,{...station,workspaceCount:roots.length,build:'3.5.0-rc.14',version:require('./package.json').version,platform:process.platform,update:updates?.latest});
+    if(station&&!admin&&req.method==='GET'&&route==='/multi-ai'){const file=path.join(__dirname,'web','multi-ai.html');res.setHeader('Content-Type','text/html; charset=utf-8');return res.end(fs.readFileSync(file))}
+   if(station&&!admin&&req.method==='GET'&&['/multi-ai.js','/multi-ai.css'].includes(route)){res.setHeader('Content-Type',route.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8');return res.end(fs.readFileSync(path.join(__dirname,'web',route.slice(1))))}
+   if(station&&!admin&&req.method==='GET'&&route==='/api/multi-ai/status')return json(res,200,await require('./multi-ai-bridge.cjs').available());
+   if(station&&!admin&&req.method==='POST'&&route==='/api/multi-ai'){
+    const d=await body(req,65536),bridge=require('./multi-ai-bridge.cjs');
+    if(!d||!bridge.METHODS.has(d.method)||d.method==='status')throw new HttpError(400,'invalid_input');
+    try{return json(res,200,await bridge.call(d.method,d.params))}
+    catch(e){const code=e.message;throw new HttpError(code==='bridge_unavailable'?503:code==='request_uncertain'||code==='conversation_busy'?409:400,code)}
+   }
+   if(req.method==='GET'&&route==='/api/node')return json(res,200,{...station,workspaceCount:roots.length,build:'3.5.0',version:require('./package.json').version,platform:process.platform,update:updates?.latest});
     if(req.method==='GET'&&route==='/api/metrics')return json(res,200,{...await sample(),nodeId:station.nodeId,running:running()});
    }
    if(req.method==='GET'&&['/','/submission-journal.js','/app.js','/style.css','/app.webmanifest','/sw.js','/icon-192.png','/icon-512.png','/apple-touch-icon.png'].includes(route)){let file=route==='/'?'index.html':route.slice(1);let type={'index.html':'text/html; charset=utf-8','app.js':'text/javascript; charset=utf-8','submission-journal.js':'text/javascript; charset=utf-8','sw.js':'text/javascript; charset=utf-8','style.css':'text/css; charset=utf-8','app.webmanifest':'application/manifest+json'}[file]||'image/png';res.writeHead(200,{'Content-Type':type});res.end(fs.readFileSync(path.join(__dirname,'web',file)));return}
@@ -306,9 +457,9 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
    if(req.method==='POST'&&route==='/api/uploads'){if(station)await capacity();
     if(req.headers.origin!==origin)throw new HttpError(403,'Origin mismatch');return json(res,201,await upload(req,uploadDir,uploadMaxBytes))}
    if(req.method==='GET'&&route==='/api/push/key'){if(!push)throw new HttpError(503,'通知服务不可用');return json(res,200,{key:push.publicKey})}
-   if(req.method==='POST'&&['/api/push/subscribe','/api/push/unsubscribe'].includes(route)){if(!push)throw new HttpError(503,'通知服务不可用');if(req.headers.origin!==origin)throw new HttpError(403,'来源不匹配');const d=await body(req);return json(res,200,route.endsWith('/subscribe')?push.subscribe(d):push.unsubscribe(d?.endpoint))}
+   if(req.method==='POST'&&['/api/push/subscribe','/api/push/unsubscribe','/api/push/status'].includes(route)){if(!push)throw new HttpError(503,'通知服务不可用');if(req.headers.origin!==origin)throw new HttpError(403,'来源不匹配');const d=await body(req);if(route.endsWith('/status'))return json(res,200,push.status(d));return json(res,200,route.endsWith('/subscribe')?push.subscribe(d):push.unsubscribe(d?.endpoint))}
    if(req.method==='GET'&&route==='/api/exports')return json(res,200,{...listExports(exportDir),folder:'Exports'});
-   if(req.method==='GET'&&route==='/api/exports/file')return download(exportDir,u.searchParams.get('name'),res);
+   if(req.method==='GET'&&route==='/api/exports/file')return download(exportDir,u.searchParams.get('name'),res,{revision:u.searchParams.get('revision'),size:u.searchParams.get('size'),updatedAt:u.searchParams.get('updatedAt')});
    if(req.method==='GET'&&route==='/api/threads'){let rpc=await client();return json(res,200,await list(rpc,u.searchParams.get('cursor'),trim(u.searchParams.get('search'),150),roots))}
    if(req.method==='POST'&&route==='/api/threads/new'){
     if(req.headers.origin!==origin)throw new HttpError(403,'来源不匹配');
@@ -327,6 +478,8 @@ function createServer({verify,client=getClient,wakeThread=wake,receiptDir=path.j
      receipt.state='queued';fs.writeFileSync(filename,JSON.stringify(receipt));follow(id,d.requestId);return json(res,202,{state:'queued',thread:receipt.thread,requestId:d.requestId})
     }catch{rpc?.close();return json(res,202,{state:'uncertain',thread:receipt.thread||null,requestId:d.requestId})}
    }
+   const imageMatch=route.match(/^\/api\/threads\/([0-9a-f-]+)\/images\/([a-f0-9]{64})$/i);
+   if(req.method==='GET'&&imageMatch){if(!UUID.test(imageMatch[1])||u.search)throw new HttpError(400,'Invalid image request');return await readImage(req,res,imageMatch[1],imageMatch[2])}
    const eventMatch=route.match(/^\/api\/threads\/([0-9a-f-]+)\/events$/i);if(req.method==='GET'&&eventMatch){if(!UUID.test(eventMatch[1]))throw new HttpError(400,'Invalid conversation ID');return await events(req,res,eventMatch[1])}
    const match=route.match(/^\/api\/threads\/([0-9a-f-]+)(\/send)?$/i);
    if(!match)throw new HttpError(404,'未找到页面');

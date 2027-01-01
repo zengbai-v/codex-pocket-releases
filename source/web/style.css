@@ -51,7 +51,13 @@ aside{width:340px;flex:none;display:flex;flex-direction:column;padding:26px 16px
 .row-icon svg{width:18px;height:18px}
 .row strong{font-size:14px;font-weight:620;line-height:1.45;min-width:0;max-width:100%;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .row .row-meta{font-size:11px;color:var(--muted);margin-top:5px;overflow-wrap:anywhere;min-width:0}
-.list-feedback{color:var(--muted);padding:24px 8px;text-align:center;font-size:13px}
+.list-tools{display:flex;align-items:center;gap:3px}
+#refresh-catalog{display:grid;place-items:center;width:44px;height:44px;min-height:44px;background:transparent;color:var(--muted)}
+#refresh-catalog:hover{background:var(--hover);color:var(--accent)}
+#refresh-catalog svg{width:18px;height:18px}
+.list-feedback{display:flex;flex-direction:column;align-items:center;gap:8px;color:var(--muted);padding:20px 8px;text-align:center;font-size:13px}
+.list-feedback button{min-height:44px;padding:0 16px;border:1px solid var(--line);background:var(--surface);color:var(--accent);font-weight:600}
+.list-feedback[data-stale]{padding:8px;color:var(--warn)}
 .sidebar-footer{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);padding:12px 4px 0;font-size:11px;color:var(--muted)}
 .sidebar-footer svg{width:15px;height:15px}
 #install-tip{font-size:12px;line-height:1.5;color:var(--accent);padding:10px 12px;background:var(--tint);border:1px solid var(--tint-line);border-radius:11px}
@@ -147,3 +153,24 @@ aside{width:340px;flex:none;display:flex;flex-direction:column;padding:26px 16px
 .message-table{width:100%;table-layout:fixed;border-collapse:collapse;margin:10px 0;font-size:13px;line-height:1.55;white-space:normal}.message-table th,.message-table td{border:1px solid var(--line);padding:8px 7px;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-break:break-word}.message-table th{background:var(--tint);font-weight:700}.message-table td{background:var(--surface-soft)}
 
 #notify-status{font-size:12px;color:var(--muted);line-height:1.55;overflow-wrap:anywhere}#notify-status:empty{display:none}
+
+.export-row .download-link.blocked{margin:0;padding:9px 10px;color:var(--muted);background:var(--surface-soft);font-size:12px;font-weight:600;text-align:center;max-width:128px}
+
+.export-row .export-download-status:empty{display:none}.download-link[aria-disabled="true"]{opacity:.65;cursor:wait}
+
+/* Keep the mobile composer reachable when a short visual viewport leaves little room. */
+body.viewport-chat.in-chat main{height:var(--pocket-visible-height);transform:translateY(var(--pocket-visible-top,0px))}
+body.short-chat .chat-head{padding-block:4px}
+body.short-chat #messages{padding-block:4px}
+body.short-chat .composer-shell{padding-bottom:4px}
+body.short-chat #compose{padding-block:5px;gap:4px}
+body.short-chat #prompt{height:42px;min-height:42px;max-height:42px;line-height:1.4}
+body.short-chat #attachments{max-height:54px;padding-top:4px}
+body.short-chat .attachment{flex-basis:100%;padding-block:1px}
+body.short-chat .attachment span{flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+body.short-chat .attachment button{min-height:44px}
+body.short-chat #receipt{max-height:24px;overflow-y:auto}
+
+.message-images{display:grid;gap:8px;margin-top:8px;min-width:0;max-width:100%}.message-image{margin:0;max-width:100%;min-width:0}.message-image img{display:block;max-width:100%;width:auto;height:auto;max-height:65vh;object-fit:contain;border-radius:8px}.message-image img[hidden],.image-status[hidden],.message-image button[hidden]{display:none}.image-status{display:block;color:var(--muted);font-size:12px}.message-image button{font-size:12px;padding:6px 10px;margin-top:4px}
+
+.message-text .message-image{display:block;margin:6px 0}

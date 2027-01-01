@@ -18,9 +18,12 @@ function identity(file,scope,ttl=7*24*hour){
   const raw=req.headers.cookie?.split(/;\s*/).find(v=>v.startsWith(cookie+'='))?.slice(cookie.length+1);
   return raw&&db.prepare('SELECT id FROM sessions WHERE token=? AND expires>?').get(digest(raw),Date.now());
  };
- function invite(){
-  const code=crypto.randomInt(100000000).toString().padStart(8,'0');
-  if(!db.prepare('UPDATE realm SET invite=?,until=? WHERE user IS NULL').run(argon.hashSync(code,cost),Date.now()+10*60000).changes)fail(409,'已完成注册');
+ function invite(onlyIfExpired=false){
+  const code=crypto.randomInt(100000000).toString().padStart(8,'0'),hash=argon.hashSync(code,cost),now=Date.now();
+  const written=onlyIfExpired
+   ?db.prepare('UPDATE realm SET invite=?,until=? WHERE user IS NULL AND (invite IS NULL OR until IS NULL OR until<=?)').run(hash,now+10*60000,now)
+   :db.prepare('UPDATE realm SET invite=?,until=? WHERE user IS NULL').run(hash,now+10*60000);
+  if(!written.changes){if(onlyIfExpired&&read().user===null)return null;fail(409,'已完成注册')}
   return code;
  }
  let busy=false;

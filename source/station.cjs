@@ -59,8 +59,9 @@ function start(createServer){
   options.updates=require('./channel.cjs').watch(home);
  }
  const server=createServer(options);
- server.listen(admin?38766:38765,'127.0.0.1',()=>console.log('Pocket listening on loopback'));
- process.once('SIGTERM',()=>{server.close();server.closeAllConnections()});
+ let stopRelay;
+ server.listen(admin?38766:38765,'127.0.0.1',()=>{console.log('Pocket listening on loopback');if(!admin&&!d.access)stopRelay=require('./relay-station.cjs').watch(home,d.host)});
+ process.once('SIGTERM',()=>{stopRelay?.();server.close();server.closeAllConnections()});
 }
 module.exports={setup,start,config,open,home};
 if(require.main===module){

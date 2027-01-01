@@ -42,6 +42,7 @@ function control(db,home,provider=()=>cloud(home),adminHost,settings=()=>JSON.pa
  }
  let busy=false;
  async function action(route,d){
+  if(route==='/relay/lease')return require('./relay-auth.cjs').issue(db,home,d.feed);
   if(route==='/channel'){
    if(typeof d.feed!=='string'||!db.prepare("SELECT 1 FROM nodes WHERE state='claimed' AND feed=?").get(digest(d.feed)))fail();
    if(!['linux','win32'].includes(d.platform))fail(400);
@@ -105,7 +106,7 @@ function control(db,home,provider=()=>cloud(home),adminHost,settings=()=>JSON.pa
    if(busy&&route!=='/request/status')fail(429,'管理操作执行中');
    return requests.client(route,d);
   }
-  if(!['/channel','/claim','/admin/invite','/admin/revoke','/admin/approve','/admin/requests/approve','/admin/requests/reject'].includes(route))fail(404);
+  if(!['/channel','/relay/lease','/claim','/admin/invite','/admin/revoke','/admin/approve','/admin/requests/approve','/admin/requests/reject'].includes(route))fail(404);
   if(busy)fail(429,'管理操作执行中');
   busy=true;let ok=0;
   try{const result=await action(route,d);ok=1;return result}

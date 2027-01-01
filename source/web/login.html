@@ -3,14 +3,16 @@
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Codex Pocket"><meta name="theme-color" content="#285e4c"><link rel="apple-touch-icon" href="/apple-touch-icon.png?v=14"><link rel="icon" href="/icon-192.png?v=14"><link rel="manifest" href="/app.webmanifest?v=14">
 <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/station.css">
 <title>登录 · Codex Pocket</title><script defer src="/recovery.js"></script><script defer src="/login.js"></script></head>
-<body class="portal"><section class="stack sign">
-<span class="eyebrow">CODEX POCKET</span><h1 id="heading">登录工作站</h1>
-<p id="domain"></p>
+<body class="portal auth-portal"><section class="stack sign">
+<header class="auth-brand"><img src="/icon-192.png?v=14" width="32" height="32" alt="">Codex Pocket</header>
+<div><h1 id="heading" tabindex="-1">登录工作站</h1>
+<p class="auth-target">连接至 <bdi id="domain"></bdi></p></div>
 <form id="sign" method="post">
 <label id="code" hidden>一次性引导码<input type="password" name="code" autocomplete="off"></label>
 <label id="username">用户名<input name="user" autocomplete="username" autocapitalize="none" required></label>
 <label><span id="password">密码</span><input type="password" name="password" autocomplete="current-password" required maxlength="512"></label>
 <label hidden id="confirm">确认密码<input type="password" name="repeat" autocomplete="new-password"></label>
-<p role="alert" id="error"></p><button class="new-chat">登录</button></form>
+<p role="alert" id="error"></p><button class="new-chat" type="submit">登录</button></form>
 <div class="bar"><button id="register">首次设置</button><button id="recover">使用恢复码</button><button hidden id="login">返回登录</button></div>
+<button hidden id="reload" type="button">重新加载</button>
 </section></body></html>

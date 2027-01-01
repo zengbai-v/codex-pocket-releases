@@ -22,9 +22,9 @@ function showRecovery(code){
  };
  dialog.oncancel=e=>e.preventDefault();
  document.body.append(dialog);
- dialog.showModal();
+ try{dialog.showModal()}catch(e){field.value='';dialog.remove();throw e}
  copy.click();
  return new Promise(resolve=>{
-  done.onclick=()=>{dialog.close();dialog.remove();resolve()};
+  done.onclick=()=>{field.value='';dialog.close();dialog.remove();resolve()};
  });
 }

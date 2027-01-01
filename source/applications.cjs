@@ -108,7 +108,18 @@ function applications(db,settings,adminHost){
   return {};
  }
  return {client,decide,byHost,expire,
-  list(){expire();return db.prepare("SELECT id,alias,host,state,created,expires FROM requests ORDER BY state='pending' DESC,created DESC LIMIT 150").all()},
+  list(){
+   expire();
+   // History must never hide an unresolved application, including an older manual-review row.
+   return db.prepare(`WITH listed AS (
+    SELECT id,alias,host,state,created,expires,CASE
+     WHEN state='pending' THEN 0 WHEN state='review' THEN 1
+     WHEN state IN ('creating','approved','delivered','claimed') THEN 2 ELSE 3 END AS priority
+    FROM requests
+   ) SELECT id,alias,host,state,created,expires FROM listed
+   WHERE priority<3 OR id IN (SELECT id FROM listed WHERE priority=3 ORDER BY created DESC,id DESC LIMIT 150)
+   ORDER BY priority,created DESC,id DESC`).all()
+  },
   confirm(host,receipt){
    const r=byHost(host);if(!r)return;
    if(!credential(receipt)||r.state!=='delivered'||digest(receipt)!==r.receipt)fail();

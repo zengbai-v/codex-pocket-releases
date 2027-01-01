@@ -55,7 +55,22 @@ function createSubmissionJournal(storage, key, randomId) {
     return true;
   }
 
-  return { read, claim, settle };
+  // On supported browsers, one workbench at a time may upload/claim/send/settle
+  // or explicitly release this node's pending record. Never queue a second send.
+  let localBusy=false;
+  async function exclusive(fn, locks=globalThis.navigator?.locks) {
+    if (typeof fn !== 'function') throw new TypeError('Invalid journal operation');
+    if (!locks?.request) { // Legacy browser: retain existing single-window behavior.
+      if (localBusy) throw new Error('正在处理上次发送，请稍后手动重试');
+      localBusy=true;
+      try { return await fn(); } finally { localBusy=false; }
+    }
+    return locks.request(key, {mode:'exclusive',ifAvailable:true}, lock => {
+      if (!lock) throw new Error('另一窗口正在发送或处理上次发送，请稍后手动重试');
+      return fn();
+    });
+  }
+  return { read, claim, settle, exclusive };
 }
 if(typeof module!=='undefined'&&module.exports)module.exports={createSubmissionJournal};else root.createSubmissionJournal=createSubmissionJournal;
 })(globalThis);

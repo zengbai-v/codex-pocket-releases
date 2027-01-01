@@ -2,21 +2,25 @@
 from pathlib import Path
 import argparse, os, base64, hashlib, io, json, shutil, subprocess, tarfile, urllib.request, zipfile
 
+from candidate_version import current_version, package_dir
+
 parser=argparse.ArgumentParser()
-parser.add_argument('--candidate',choices=['rc.1','rc.2','rc.3','rc.4','rc.5','rc.6','rc.7','rc.8','rc.9','rc.10','rc.11','rc.12','rc.13','rc.14'],default=None)
+parser.add_argument('--candidate', metavar='rc.N', help='must match the current source candidate')
 parser.add_argument('--portal',metavar='ADMIN_HOST',help='Public application portal')
 parser.add_argument('--zone',help='Public suffix for the subdomain preview')
 args=parser.parse_args()
+try:
+    version=current_version(candidate=args.candidate)
+except ValueError as error:
+    parser.error(str(error))
 if args.portal or args.zone:
     if not (args.portal and args.zone): parser.error('Specify both portal and zone')
     subprocess.run(['node','-e',"const {normalizeHost}=require('./release.cjs');process.argv.slice(1).forEach(normalizeHost)",args.portal,args.zone],check=True)
-version=json.loads(Path('package.json').read_text())['version']
-if args.candidate: version+='-'+args.candidate
-out=Path('output/packages')/version
+out=package_dir(version)
 out.mkdir(parents=True,exist_ok=True)
 lock=json.loads(Path('package-lock.json').read_text())['packages']
-common='jobs.cjs server.cjs config.cjs rpc.cjs exports.cjs access.cjs push.cjs auth.cjs control.cjs applications.cjs history-roots.cjs channel.cjs metrics.cjs station.cjs release.cjs trust.pem licenses/Node-LICENSE.txt licenses/http_ece-LICENSE.txt'.split()
-common+=['web/'+x for x in 'app.js submission-journal.js jobs.js app.webmanifest apple-touch-icon.png console.html console.js icon-192.png icon-512.png index.html login.html login.js recovery.js station.css station.js style.css sw.js'.split()]
+common='jobs.cjs server.cjs config.cjs rpc.cjs exports.cjs access.cjs push.cjs auth.cjs control.cjs applications.cjs history-roots.cjs multi-ai-bridge.cjs relay-auth.cjs relay-station.cjs channel.cjs metrics.cjs station.cjs release.cjs trust.pem licenses/Node-LICENSE.txt licenses/http_ece-LICENSE.txt'.split()
+common+=['web/'+x for x in 'relay-crypto.js app.js submission-journal.js jobs.js app.webmanifest apple-touch-icon.png console.html console.js icon-192.png icon-512.png index.html login.html login.js multi-ai.html multi-ai.js multi-ai.css recovery.js station.css station.js style.css sw.js'.split()]
 
 def verified(p,expected):
     data=Path(p).read_bytes()
@@ -26,6 +30,7 @@ def verified(p,expected):
 
 def npm_archive(name,url,integrity):
     p=Path('output')/(name+'.tgz')
+    p.parent.mkdir(parents=True,exist_ok=True)
     if not p.exists():
         with urllib.request.urlopen(url,timeout=90) as r:
             p.write_bytes(r.read())
@@ -43,7 +48,7 @@ def desktop():
     exe=out/'Pocket.exe'
     subprocess.run([str(csc),'/nologo','/target:winexe','/optimize+','/codepage:65001',
         '/win32icon:icons/status-taskbar.ico','/out:'+str(exe),'/r:System.Security.dll','/r:System.Web.Extensions.dll',
-        'PocketDesktop.cs','PocketHud.cs','PocketPhone.cs','PocketAws.cs','PocketIcons.cs','PocketUpdateChecker.cs','GuideCodeCache.cs'],check=True)
+        'PocketDesktop.cs','PocketHud.cs','PocketAppearance.cs','PocketOpticalText.cs','PocketPhone.cs','PocketAws.cs','PocketIcons.cs','PocketUpdateChecker.cs','GuideCodeCache.cs'],check=True)
     return exe.read_bytes()
 
 windows=['Pocket.ps1','public-update.cjs','phone.cjs','hud-normalize.cjs','hud-publisher.cjs',

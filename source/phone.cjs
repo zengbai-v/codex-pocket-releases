@@ -51,14 +51,91 @@ function remoteAgent(host){
  };
  return agent;
 }
-function request(host,route,{local=false,body,challenge}={}){
+// A successful TLS handshake is not evidence that an edge will answer HTTP.
+// Race complete safe reads; never duplicate a mutation. Re-use the fast address
+// for the next single write only after fresh public-DNS validation.
+const preferred=new Map();
+function publicAddresses(host,signal){
+ return new Promise((resolve,reject)=>{
+  const abort=()=>reject(Error('DNS timeout'));
+  if(signal.aborted)return abort();
+  signal.addEventListener('abort',abort,{once:true});
+  dns.lookup(host,{all:true,family:4},(err,records)=>{
+   signal.removeEventListener('abort',abort);
+   if(signal.aborted)return abort();
+   if(err||!records.length||records.some(r=>require('node:net').isIP(r.address)!==4||denied.check(r.address)))return reject(Error('No public address'));
+   resolve([...new Set(records.map(r=>r.address))].slice(0,4));
+  });
+ });
+}
+function raceRead(addresses,send,acceptable){
+ return new Promise((resolve,reject)=>{
+  const controllers=addresses.map(()=>new AbortController());
+  let remaining=addresses.length,settled=false,fallback,lastError;
+  function finish(i,result){settled=true;controllers.forEach((c,j)=>{if(j!==i)c.abort()});resolve(result)}
+  function done(){if(!--remaining&&!settled){if(fallback)finish(-1,fallback);else{settled=true;reject(lastError||Error('No HTTP response'))}}}
+  addresses.forEach((address,i)=>Promise.resolve().then(()=>send(address,controllers[i].signal)).then(response=>{
+   if(settled)return;
+   const result={address,response};
+   if(acceptable(response))finish(i,result);else if(!fallback)fallback=result;
+   done();
+  },error=>{if(!settled){lastError=error;done()}}));
+ });
+}
+// Honor an explicitly configured local HTTP proxy. CONNECT targets a validated
+// public IP, while TLS still authenticates the original domain. No credentials,
+// HTTP redirects, private destinations or automatic proxy discovery are accepted.
+function loopbackProxy(value){
+ const parts=String(value||'').trim().split(';');
+ const https=parts.find(p=>/^https=/i.test(p));
+ const candidate=https?https.slice(6):parts.length===1&&!parts[0].includes('=')?parts[0]:'';
+ const match=candidate.match(/^(?:http:\/\/)?(?:127\.0\.0\.1|localhost):(\d{1,5})\/?$/i);
+ const port=match?Number(match[1]):0;
+ return port>0&&port<=65535?port:0;
+}
+let cachedProxy;
+function systemProxyPort(){
+ if(cachedProxy!==undefined)return cachedProxy;
+ cachedProxy=loopbackProxy(process.env.HTTPS_PROXY||process.env.https_proxy);
+ if(cachedProxy||process.platform!=='win32')return cachedProxy;
+ try{
+  const reg=path.join(process.env.SystemRoot||'C:\\Windows','System32','reg.exe');
+  const key='HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';
+  const read=name=>spawnSync(reg,['query',key,'/v',name],{encoding:'utf8',windowsHide:true,timeout:1000,maxBuffer:4096}).stdout||'';
+  if(/ProxyEnable\s+REG_DWORD\s+0x1\s*$/mi.test(read('ProxyEnable'))){const m=read('ProxyServer').match(/ProxyServer\s+REG_SZ\s+([^\r\n]+)/i);cachedProxy=loopbackProxy(m&&m[1])}
+ }catch{}
+ return cachedProxy;
+}
+function proxyAgent(host,address,port,signal){
+ const agent=new https.Agent({keepAlive:false});
+ agent.createConnection=(_options,callback)=>{
+  let done=false;
+  const finish=(error,socket)=>{if(done){if(socket)socket.destroy();return}done=true;callback(error,socket)};
+  const req=http.request({hostname:'127.0.0.1',port,method:'CONNECT',path:address+':443',headers:{Host:address+':443'},agent:false,signal});
+  req.on('error',error=>finish(error));
+  req.on('connect',(response,socket,head)=>{
+   if(response.statusCode!==200||signal.aborted){socket.destroy();finish(Error('Proxy CONNECT failed'));return}
+   if(head.length)socket.unshift(head);
+   const tls=require('node:tls');
+   const secure=tls.connect({socket,servername:host,rejectUnauthorized:true,checkServerIdentity:(_name,cert)=>tls.checkServerIdentity(host,cert),ALPNProtocols:['http/1.1']});
+   const cancel=()=>secure.destroy(Error('Proxy TLS cancelled'));
+   signal.addEventListener('abort',cancel,{once:true});
+   secure.setTimeout(8500,()=>secure.destroy(Error('Proxy TLS timeout')));
+   secure.once('error',e=>{signal.removeEventListener('abort',cancel);finish(e)});
+   secure.once('secureConnect',()=>{signal.removeEventListener('abort',cancel);secure.setTimeout(0);finish(null,secure)});
+  });
+  req.end();
+ };
+ return agent;
+}
+function requestOnce(host,route,{local,body,challenge,signal,address,proxyPort}){
  const headers={Host:host};
  if(local)headers['X-Forwarded-Proto']='https';
  if(challenge)headers['X-Pocket-Probe']=challenge;
  if(body)headers['Content-Type']='application/json';
  return new Promise((resolve,reject)=>{
-  const opts=local?{hostname:'127.0.0.1',port:38765}:{hostname:host,servername:host,lookup:publicLookup,family:4,rejectUnauthorized:true};
-  const req=(local?http:https).request({...opts,path:route,method:body?'POST':'GET',headers,agent:local?false:remoteAgent(host),signal:AbortSignal.timeout(local?1200:body?30000:12000)},res=>{
+  const opts=local?{hostname:'127.0.0.1',port:38765}:address?{hostname:address,servername:host,family:4,rejectUnauthorized:true,checkServerIdentity:(_name,cert)=>require('node:tls').checkServerIdentity(host,cert)}:{hostname:host,servername:host,lookup:publicLookup,family:4,rejectUnauthorized:true};
+  const req=(local?http:https).request({...opts,path:route,method:body?'POST':'GET',headers,agent:local?false:proxyPort?proxyAgent(host,address,proxyPort,signal):address?false:remoteAgent(host),signal},res=>{
    let data='';
    res.setEncoding('utf8');
    res.on('error',reject);
@@ -68,6 +145,24 @@ function request(host,route,{local=false,body,challenge}={}){
   req.on('error',reject);req.end(body&&JSON.stringify(body));
  });
 }
+async function request(host,route,{local=false,body,challenge,proxyPort=systemProxyPort()}={}){
+ const safe=!body||route==='/request/status';
+ const signal=AbortSignal.timeout(local?1200:safe?12000:30000);
+ if(local)return requestOnce(host,route,{local,body,challenge,signal});
+ if(safe){
+  const addresses=await publicAddresses(host,signal);
+  const expected=response=>route==='/api/node'?response.status===401&&typeof response.proof==='string':route==='/request/status'?[200,404,429].includes(response.status):response.status===200;
+  const {address,response}=await raceRead(addresses,(address,cancel)=>requestOnce(host,route,{body,challenge,address,proxyPort,signal:AbortSignal.any([signal,cancel])}),expected);
+  if(expected(response))preferred.set(host,{address,proxyPort});
+  return response;
+ }
+ let previous=preferred.get(host);
+ if(proxyPort&&(!previous||previous.proxyPort!==proxyPort)){await request(host,'/',{proxyPort});previous=preferred.get(host);if(!previous||previous.proxyPort!==proxyPort)throw Error('Proxy route unconfirmed');}
+ const address=previous&&previous.proxyPort===proxyPort&&(await publicAddresses(host,signal)).includes(previous.address)?previous.address:undefined;
+ if(proxyPort&&!address)throw Error('Proxy address changed');
+ return requestOnce(host,route,{body,challenge,signal,address,proxyPort});
+}
+
 function codex(){
  let exe;
  try{exe=require('./rpc.cjs').resolveCodex()}catch{return 'missing'}
@@ -81,13 +176,14 @@ function checkToken(token){
   if(!UUID.test(v.t)||!/^[a-f0-9]{32}$/i.test(v.a)||typeof v.s!=='string'||Buffer.from(v.s,'base64').length<16)fail('token');
  }catch{fail('token')}
 }
-function fresh(){
- if(['node.json','node.sqlite','channel.json','tunnel.token'].some(exists))fail('existing');
+function fresh(resume=false){
+ if(['node.json','node.sqlite'].some(exists)||!resume&&['channel.json','tunnel.token'].some(exists))fail('existing');
 }
 async function enroll(input,send=request){
  const address=domain(input.address);
  if(input.approved!==true)fail('consent');
- fresh();
+ const resume=input.mode==='apply'&&input.resume===true;
+ fresh(resume);
  let historyRoots=[];if(input.includeHistory===true){const rpc=await new (require("./rpc.cjs").Rpc)().init();try{historyRoots=await require("./history-roots.cjs").discoverHistoryRoots(rpc,file("work"))}catch{fail("history")}finally{rpc.close()}}
  const secret=String(input.credential||'').trim();
  let host=address,token=secret,channel;
@@ -109,16 +205,26 @@ async function enroll(input,send=request){
   channel={domain:address,feed:data.feed};
  }else if(input.mode!=='self')fail('mode');
  checkToken(token);
- // Commit node.json last. Never replace a pre-existing profile or its account.
+ // Only a receipt-bound, claimed request can adopt an interrupted credential write.
+ // The administrator returns its original sealed credentials; compare every existing
+ // component before writing anything, and never replace one or adopt an existing node.
+ const parts=channel?[['channel.json',JSON.stringify(channel)],['tunnel.token',token]]:[['tunnel.token',token]];
+ function matches(name,content){
+  if(!exists(name))return false;
+  const stat=fs.lstatSync(file(name)),bytes=Buffer.from(content);
+  if(!resume||!stat.isFile()||stat.size!==bytes.length||!fs.readFileSync(file(name)).equals(bytes))fail('existing');
+  return true;
+ }
+ for(const [name,content] of parts)matches(name,content);
  const created=[];
  function put(name,content){
+  if(name!=='node.json'&&matches(name,content))return;
   const fd=fs.openSync(file(name),'wx',0o600);
   created.push(name);
   try{fs.writeFileSync(fd,content);fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
  }
  try{
-  if(channel)put('channel.json',JSON.stringify(channel));
-  put('tunnel.token',token);
+  for(const [name,content] of parts)put(name,content);
   put('node.json',JSON.stringify(station.config({host,name:input.mode==='apply'?input.prefix:'Windows',nodeId:crypto.randomUUID(),role:'node',phoneManaged:true,historyRoots})));
  }catch(e){for(const name of created.reverse())fs.unlinkSync(file(name));throw e}
 }
@@ -142,8 +248,12 @@ async function application(a,action,send=request){
   const d=JSON.parse(fs.readFileSync(file('node.json'),'utf8'));
   if(!d.phoneManaged||d.host!==expected)fail('existing');
  }else{
-  fresh();
+  const partial=exists('channel.json')||exists('tunnel.token');
+  fresh(partial&&action!=='apply'&&action!=='cancel');
   const r=action==='apply'?await post('apply',{prefix,expected}):await post(action==='cancel'?'cancel':'status');
+  // A partial local profile must not be discarded or re-issued on an unrelated or
+  // expired receipt. Resume only while the matching administrator claim is available.
+  if(partial&&r.state!=='claimed')fail('existing');
   const pending={state:r.state,host:expected};
   if(['rejected','cancelled','expired','conflict','revoked','review','complete'].includes(r.state))return {...pending,discard:true};
   if(['pending','creating'].includes(r.state))return pending;
@@ -154,7 +264,7 @@ async function application(a,action,send=request){
   await enroll({mode:'apply',approved:true,address,prefix,expected,receipt,credential,includeHistory:a.includeHistory===true,resume:r.state==='claimed'},send);
  }
  // Once the profile is committed, a lost ack must never lead to another claim.
- try{await post('ack');return {discard:true}}catch{return {ackPending:true}}
+ try{const ack=await post('ack');return ack.state==='complete'?{discard:true}:{ackPending:true}}catch{return {ackPending:true}}
 }
 function qr(url){
  const matrix=require('qrcode-generator')(0,'M');matrix.addData(url,'Byte');matrix.make();
@@ -203,6 +313,13 @@ async function run(input){
   if(!result.configured)return {...result,state:'unconfigured'};
   const d=station.config(JSON.parse(fs.readFileSync(file('node.json'),'utf8').replace(/^\uFEFF/,'')));
   if(d.role!=='node'||d.access)fail('legacy');
+  const relay=require('./relay-station.cjs');
+  if(input.action==='relay-enable'){
+   // Verify existing approved node lease before enabling the additional path.
+   try{await relay.getLease(home)}catch{fail('relay-authorization')}relay.enable(home);
+  }else if(input.action==='relay-disable')relay.disable(home);
+  const relayState=relay.status(home);
+  result.relayEnabled=relayState.enabled;result.relayOnline=relayState.online;
   const host=domain(d.host);
   let local=await probe(host,true);
   if(!local&&result.codex==='ok'&&(connect||input.action==='start'||(input.action==='boot'&&d.phoneManaged===true))){
@@ -217,7 +334,7 @@ async function run(input){
   // The connector starts after the listener. Allow time for its first connection.
   let ready=await publicReady(host);
   if(!ready&&input.action==='wait'){await delay(1800);ready=await publicReady(host)}
-  if(!ready)return result;
+  if(!ready&&!result.relayOnline)return result;
   const url='https://'+host+'/';
   const db=new (require('node:sqlite').DatabaseSync)(file('node.sqlite'),{readOnly:true});
   try{
@@ -225,17 +342,21 @@ async function run(input){
    if(!row)fail('identity');
    result.first=!!row.first;result.codeExpires=row.until||0;result.nodeId=d.nodeId;
   }finally{db.close()}
-  if(input.action==='invite'&&result.first){
+  const pairing=relayState.online&&(input.action==='relay-pair'||['invite','poll','status'].includes(input.action)&&input.mode==='relay');
+  // Refreshing an already open pairing view is read-only, even after guide expiry.
+  if(result.first&&(input.action==='invite'||input.action==='relay-pair'&&pairing&&result.codeExpires<=Date.now())){
    const auth=station.open(d);
-   try{result.code=auth.invite();result.codeExpires=auth.db.prepare("SELECT until FROM realm WHERE id=1").get().until}finally{auth.db.close()}
+   try{result.code=auth.invite(input.action==='relay-pair')||undefined;result.codeExpires=auth.db.prepare("SELECT until FROM realm WHERE id=1").get().until}finally{auth.db.close()}
   }
-  return {...result,state:'ready',url,qr:qr(url)};
+  // A pairing link is returned only after local node proof and identity have been verified.
+  if(pairing){result.relayUrl=relayState.url;result.relayQr=qr(relayState.url);}
+  return ready?{...result,state:'ready',url,qr:qr(url)}:result;
  }catch(e){
   const error=e.reason||(input.application?'interrupted':'failed');
   return {...result,configured:exists('node.json'),error,discard:input.action==='apply'&&['domain','prefix','existing','codex','runtime'].includes(error)};
  }
 }
-module.exports={domain,publicLookup,remoteAgent,enroll,application,qr,probe,run};
+module.exports={domain,publicLookup,remoteAgent,raceRead,loopbackProxy,proxyAgent,request,enroll,application,qr,probe,run};
 if(require.main===module){
  process.umask(0o077);
  if(process.stdin.isTTY||process.stdout.isTTY)process.exit(2);

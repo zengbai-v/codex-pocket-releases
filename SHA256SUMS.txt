@@ -1,2 +1,2 @@
-52b624583dbc57e629d2e138e27a5f04f700d3e88da7a2400c6fa24575f451d7  Pocket-3.5.0-rc.14-win32.zip
-b49b5ce6601027fbbf353078fb0a7cfbab648eb25a545cef952f9c554a41c178  Pocket-3.5.0-rc.14-linux.tar.gz
+b225e3fc06f5bf8b3beabba0bbf73dae4432847afb9ce70ab171d72ba08e6b6e  Pocket-3.5.0-linux.tar.gz
+a3ccc93f977862a74f9817802f0318beb5628343a9a648f59d8da0d6effb033b  Pocket-3.5.0-win32.zip
